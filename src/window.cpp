@@ -10,6 +10,7 @@
 
 #include "portrait.h"
 #include "text.h"
+#include "winapi.h"
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -39,7 +40,7 @@ const PageInfo kPages[] = {{"Processor", 0xE950}, {"Clocks", 0xE9D9},   {"Board"
 
 float windowDpi(HWND w) {
     typedef UINT(WINAPI * Fn)(HWND);
-    static Fn get = (Fn)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    static Fn get = systemFunction<Fn>(L"user32.dll", "GetDpiForWindow");
     if (get) return (float)get(w);
     HDC dc = GetDC(w);
     int dpi = GetDeviceCaps(dc, LOGPIXELSX);

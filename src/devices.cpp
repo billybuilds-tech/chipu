@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "text.h"
+#include "winapi.h"
 
 // Hidden by older MinGW headers unless the build targets Windows 8.
 extern "C" HRESULT WINAPI CreateDXGIFactory1(REFIID riid, void** factory);
@@ -28,7 +29,7 @@ typedef BOOL(WINAPI* GetPropertyFn)(HDEVINFO, PSP_DEVINFO_DATA, const PropKey*, 
 
 uint32_t pciProperty(HDEVINFO set, SP_DEVINFO_DATA* dev, ULONG pid) {
     static GetPropertyFn get =
-        (GetPropertyFn)GetProcAddress(GetModuleHandleW(L"setupapi.dll"), "SetupDiGetDevicePropertyW");
+        systemFunction<GetPropertyFn>(L"setupapi.dll", "SetupDiGetDevicePropertyW");
     PropKey key = {kPciProps, pid};
     ULONG type = 0;
     uint32_t value = 0;
@@ -161,7 +162,7 @@ enum { kNodePerf = 61, kAdapterPerf = 62 };
 typedef LONG(WINAPI* KmtFn)(void*);
 
 KmtFn kmt(const char* name) {
-    return (KmtFn)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), name);
+    return systemFunction<KmtFn>(L"gdi32.dll", name);
 }
 
 }  // namespace

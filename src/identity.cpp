@@ -110,6 +110,11 @@ static std::string readBrand(uint32_t maxExt) {
     return first == std::string::npos ? "" : s.substr(first, last - first + 1);
 }
 
+uint32_t microcodeRevision(uint32_t low, uint32_t high) {
+    uint32_t revision = high ? high : low;
+    return revision == 0xFFFFFFFF ? 0 : revision;  // what Hyper-V shows its guests
+}
+
 // Windows copies the revision of the loaded microcode into the registry, which
 // saves reading MSR 0x8B from the kernel.
 static uint32_t readMicrocode() {
@@ -118,7 +123,7 @@ static uint32_t readMicrocode() {
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0",
                      L"Update Revision", RRF_RT_REG_BINARY, NULL, v, &size) != ERROR_SUCCESS)
         return 0;
-    return v[1] ? v[1] : v[0];
+    return microcodeRevision(v[0], v[1]);
 }
 
 CpuIdentity readCpuIdentity() {

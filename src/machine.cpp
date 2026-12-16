@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "text.h"
+#include "winapi.h"
 
 #ifndef PF_VIRT_FIRMWARE_ENABLED
 #define PF_VIRT_FIRMWARE_ENABLED 21
@@ -37,7 +38,7 @@ static std::string readVirtualization(const CpuIdentity& c) {
 
 static std::string readFirmwareType() {
     typedef BOOL(WINAPI * Fn)(int*);
-    Fn get = (Fn)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetFirmwareType");
+    Fn get = systemFunction<Fn>(L"kernel32.dll", "GetFirmwareType");
     int type = 0;
     if (!get || !get(&type)) return "";
     return type == 2 ? "UEFI" : type == 1 ? "Legacy BIOS" : "";
@@ -141,7 +142,7 @@ std::vector<Field> processorFields(const Machine& m) {
     add(f, "Model", format("%X (ext. %X)", s.model, s.extModel));
     add(f, "Stepping", format("%X", s.stepping));
     add(f, "CPUID", format("%08X", s.raw));
-    add(f, "Microcode", c.microcode ? format("0x%X", c.microcode) : "");
+    add(f, "Microcode", c.microcode ? format("0x%X", c.microcode) : "Not reported");
     add(f, "Virtualization", m.virtualization);
     return f;
 }

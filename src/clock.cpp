@@ -29,8 +29,8 @@ TscClock::TscClock() { readBoth(&tsc0_, &qpc0_); }
 double TscClock::mhz() const {
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
-    uint64_t tsc;
-    int64_t qpc;
+    uint64_t tsc = 0;
+    int64_t qpc = 0;
     readBoth(&tsc, &qpc);
     double seconds = double(qpc - qpc0_) / f.QuadPart;
     if (seconds < 0.02) {

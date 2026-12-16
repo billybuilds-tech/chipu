@@ -45,4 +45,7 @@ struct CpuIdentity {
     uint32_t microcode;  // 0 when Windows does not report it
 };
 
+// From the two halves of the registry value; 0 when it holds no real revision.
+uint32_t microcodeRevision(uint32_t low, uint32_t high);
+
 CpuIdentity readCpuIdentity();

@@ -81,6 +81,11 @@ static void testBrand() {
     EQUAL(cleanBrand("AMD Ryzen Threadripper PRO 7985WX 64-Cores     "), "AMD Ryzen Threadripper PRO 7985WX");
     EQUAL(cleanBrand("Intel(R) Xeon(R) CPU           X5650  @ 2.67GHz"), "Intel Xeon X5650");
     EQUAL(cleanBrand(""), "");
+
+    CHECK(microcodeRevision(0, 0xF6) == 0xF6);
+    CHECK(microcodeRevision(0x0A101148, 0) == 0x0A101148);
+    CHECK(microcodeRevision(0xFFFFFFFF, 0xFFFFFFFF) == 0);
+    CHECK(microcodeRevision(0, 0xFFFFFFFF) == 0);
 }
 
 static void testFeatures() {
