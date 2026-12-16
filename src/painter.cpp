@@ -16,23 +16,27 @@ Theme systemTheme() {
     Theme t;
     t.dark = !light;
     if (light) {
+        t.caption = RGB(0xF0, 0xF4, 0xF2);
         t.surface = rgb(0xFFFFFF);
-        t.ink = rgb(0x14191C);
-        t.muted = rgb(0x586269);
-        t.line = rgb(0xDDE2E5);
-        t.track = rgb(0xECF0F1);
-        t.hover = rgb(0xF1F4F5);
+        t.rail = rgb(0xF0F4F2);
+        t.ink = rgb(0x12201A);
+        t.muted = rgb(0x55645D);
+        t.line = rgb(0xE1E8E4);
+        t.track = rgb(0xE6ECE9);
+        t.hover = rgb(0xF3F7F5);
+        t.selected = rgb(0xDCE7E1);
         t.accent = rgb(0x0B7A55);
-        t.onAccent = rgb(0xFFFFFF);
     } else {
-        t.surface = rgb(0x15191B);
-        t.ink = rgb(0xE9EDEF);
-        t.muted = rgb(0x9DA8AE);
-        t.line = rgb(0x2C3337);
-        t.track = rgb(0x23292C);
-        t.hover = rgb(0x1F2528);
+        t.caption = RGB(0x0E, 0x13, 0x11);
+        t.surface = rgb(0x151B18);
+        t.rail = rgb(0x0E1311);
+        t.ink = rgb(0xE8EFEB);
+        t.muted = rgb(0x9BABA3);
+        t.line = rgb(0x262F2B);
+        t.track = rgb(0x252E2A);
+        t.hover = rgb(0x1C2420);
+        t.selected = rgb(0x212B26);
         t.accent = rgb(0x2FA377);
-        t.onAccent = rgb(0x0A1410);
     }
     return t;
 }
@@ -58,17 +62,22 @@ Painter::Painter() : d2d_(NULL), dwrite_(NULL), target_(NULL), brush_(NULL), rou
     D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), NULL, (void**)&d2d_);
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&dwrite_);
     struct {
+        const wchar_t* family;
         float size;
         DWRITE_FONT_WEIGHT weight;
     } spec[kFontCount] = {
-        {24, DWRITE_FONT_WEIGHT_SEMI_BOLD},
-        {13, DWRITE_FONT_WEIGHT_NORMAL},
-        {13, DWRITE_FONT_WEIGHT_SEMI_BOLD},
-        {12, DWRITE_FONT_WEIGHT_NORMAL},
+        {L"Bahnschrift", 27, DWRITE_FONT_WEIGHT_SEMI_BOLD},
+        {L"Bahnschrift", 21, DWRITE_FONT_WEIGHT_SEMI_BOLD},
+        {L"Bahnschrift", 18, DWRITE_FONT_WEIGHT_SEMI_BOLD},
+        {L"Bahnschrift", 12, DWRITE_FONT_WEIGHT_NORMAL},
+        {L"Segoe UI", 13, DWRITE_FONT_WEIGHT_NORMAL},
+        {L"Segoe UI", 13, DWRITE_FONT_WEIGHT_SEMI_BOLD},
+        {L"Segoe UI", 12, DWRITE_FONT_WEIGHT_NORMAL},
+        {L"Segoe MDL2 Assets", 16, DWRITE_FONT_WEIGHT_NORMAL},
     };
     for (int i = 0; i < kFontCount; i++) {
         fonts_[i] = NULL;
-        dwrite_->CreateTextFormat(L"Segoe UI", NULL, spec[i].weight, DWRITE_FONT_STYLE_NORMAL,
+        dwrite_->CreateTextFormat(spec[i].family, NULL, spec[i].weight, DWRITE_FONT_STYLE_NORMAL,
                                   DWRITE_FONT_STRETCH_NORMAL, spec[i].size, L"en-us", &fonts_[i]);
     }
     D2D1_STROKE_STYLE_PROPERTIES round = D2D1::StrokeStyleProperties(
@@ -90,7 +99,6 @@ void Painter::dropTarget() {
 }
 
 bool Painter::begin(HWND window, float dpi, const Theme& theme) {
-    theme_ = theme;
     if (!target_) {
         RECT r;
         GetClientRect(window, &r);
@@ -121,21 +129,27 @@ void Painter::resize(HWND window) {
     if (FAILED(target_->Resize(&size))) dropTarget();
 }
 
+void Painter::clip(const Box& b) {
+    D2D1_RECT_F r = D2D1::RectF(b.x, b.y, b.right(), b.bottom());
+    target_->PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED);
+}
+
+void Painter::unclip() { target_->PopAxisAlignedClip(); }
+
 ID2D1SolidColorBrush* Painter::brush(const D2D1_COLOR_F& c) {
     brush_->SetColor(&c);
     return brush_;
 }
 
-IDWriteTextLayout* Painter::layout(const std::string& s, Font f, float w, float h) {
-    std::wstring wide = widen(s);
+IDWriteTextLayout* Painter::layout(const std::wstring& s, Font f, float w, float h) {
     IDWriteTextLayout* l = NULL;
-    dwrite_->CreateTextLayout(wide.c_str(), (UINT32)wide.size(), fonts_[f], w, h, &l);
+    dwrite_->CreateTextLayout(s.c_str(), (UINT32)s.size(), fonts_[f], w, h, &l);
     return l;
 }
 
 void Painter::text(const std::string& s, const Box& b, Font f, const D2D1_COLOR_F& c, Align a) {
     if (s.empty() || b.w <= 0) return;
-    IDWriteTextLayout* l = layout(s, f, b.w, b.h);
+    IDWriteTextLayout* l = layout(widen(s), f, b.w, b.h);
     if (!l) return;
     l->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
     l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -153,18 +167,33 @@ void Painter::text(const std::string& s, const Box& b, Font f, const D2D1_COLOR_
 }
 
 float Painter::paragraph(const std::string& s, float x, float y, float w, Font f,
-                         const D2D1_COLOR_F& c) {
-    IDWriteTextLayout* l = layout(s, f, w, 1000);
+                         const D2D1_COLOR_F& c, float lineHeight, int maxLines) {
+    IDWriteTextLayout* l = layout(widen(s), f, w, lineHeight * maxLines);
     if (!l) return 0;
-    l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 20, 15);
-    float height = measure(l).height;
-    target_->DrawTextLayout(D2D1::Point2F(x, y), l, brush(c), D2D1_DRAW_TEXT_OPTIONS_NONE);
+    l->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeight, lineHeight * 0.78f);
+    IDWriteInlineObject* dots = NULL;
+    if (SUCCEEDED(dwrite_->CreateEllipsisTrimmingSign(fonts_[f], &dots))) {
+        DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        l->SetTrimming(&trim, dots);
+    }
+    float height = std::min(measure(l).height, lineHeight * maxLines);
+    target_->DrawTextLayout(D2D1::Point2F(x, y), l, brush(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    release(dots);
     l->Release();
     return height;
 }
 
+void Painter::icon(wchar_t glyph, const Box& b, const D2D1_COLOR_F& c) {
+    IDWriteTextLayout* l = layout(std::wstring(1, glyph), kIcon, b.w, b.h);
+    if (!l) return;
+    l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    l->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    target_->DrawTextLayout(D2D1::Point2F(b.x, b.y), l, brush(c), D2D1_DRAW_TEXT_OPTIONS_NONE);
+    l->Release();
+}
+
 float Painter::width(const std::string& s, Font f) {
-    IDWriteTextLayout* l = layout(s, f, 10000, 100);
+    IDWriteTextLayout* l = layout(widen(s), f, 10000, 100);
     if (!l) return 0;
     float w = measure(l).width;
     l->Release();
@@ -195,40 +224,39 @@ void Painter::bar(const Box& track, double fraction, const D2D1_COLOR_F& c) {
     fill({track.x, track.y, std::min(w, 4.f), track.h}, c);
 }
 
-void Painter::polyline(const std::vector<D2D1_POINT_2F>& p, const D2D1_COLOR_F& c, float baseline) {
-    if (p.size() < 2) return;
-    for (int pass = 0; pass < 2; pass++) {  // the wash under the line, then the line
-        bool wash = pass == 0;
-        ID2D1PathGeometry* path = NULL;
-        ID2D1GeometrySink* sink = NULL;
-        if (FAILED(d2d_->CreatePathGeometry(&path))) return;
-        if (SUCCEEDED(path->Open(&sink))) {
-            if (wash) {
-                sink->BeginFigure(D2D1::Point2F(p[0].x, baseline), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLine(p[0]);
-            } else {
-                sink->BeginFigure(p[0], D2D1_FIGURE_BEGIN_HOLLOW);
-            }
-            sink->AddLines(&p[1], (UINT32)p.size() - 1);
-            if (wash) sink->AddLine(D2D1::Point2F(p.back().x, baseline));
-            sink->EndFigure(wash ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
-            sink->Close();
-            sink->Release();
-            if (wash) {
-                D2D1_COLOR_F light = c;
-                light.a = 0.1f;
-                target_->FillGeometry(path, brush(light), NULL);
-            } else {
-                target_->DrawGeometry(path, brush(c), 2, round_);
-            }
-        }
-        path->Release();
+ID2D1PathGeometry* Painter::path(const std::vector<D2D1_POINT_2F>& p, bool closed) {
+    ID2D1PathGeometry* geometry = NULL;
+    ID2D1GeometrySink* sink = NULL;
+    if (p.size() < 2 || FAILED(d2d_->CreatePathGeometry(&geometry))) return NULL;
+    if (FAILED(geometry->Open(&sink))) {
+        release(geometry);
+        return NULL;
     }
+    sink->BeginFigure(p[0], closed ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddLines(&p[1], (UINT32)p.size() - 1);
+    sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+    sink->Close();
+    sink->Release();
+    return geometry;
 }
 
-void Painter::dot(float x, float y, float radius, const D2D1_COLOR_F& c) {
-    D2D1_ELLIPSE ring = D2D1::Ellipse(D2D1::Point2F(x, y), radius + 2, radius + 2);
-    target_->FillEllipse(&ring, brush(theme_.surface));
+void Painter::trace(const std::vector<D2D1_POINT_2F>& p, const D2D1_COLOR_F& c, float stroke) {
+    ID2D1PathGeometry* g = path(p, false);
+    if (!g) return;
+    target_->DrawGeometry(g, brush(c), stroke, round_);
+    g->Release();
+}
+
+void Painter::polygon(const std::vector<D2D1_POINT_2F>& p, const D2D1_COLOR_F& c) {
+    ID2D1PathGeometry* g = path(p, true);
+    if (!g) return;
+    target_->FillGeometry(g, brush(c), NULL);
+    g->Release();
+}
+
+void Painter::dot(float x, float y, float radius, const D2D1_COLOR_F& c, const D2D1_COLOR_F& ring) {
+    D2D1_ELLIPSE outer = D2D1::Ellipse(D2D1::Point2F(x, y), radius + 2, radius + 2);
+    target_->FillEllipse(&outer, brush(ring));
     D2D1_ELLIPSE e = D2D1::Ellipse(D2D1::Point2F(x, y), radius, radius);
     target_->FillEllipse(&e, brush(c));
 }

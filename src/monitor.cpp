@@ -31,6 +31,7 @@ void Monitor::startBench() {
     if (start) {
         data_.benchRunning = true;
         data_.benchProgress = 0;
+        data_.benchCore = -1;
     }
     ReleaseSRWLockExclusive(&lock_);
     if (!start) return;
@@ -70,6 +71,11 @@ void Monitor::sample() {
     AcquireSRWLockExclusive(&lock_);
     data_.tscMHz = tsc;
     data_.coreMHz = clocks;
+    if (data_.lowest.empty()) data_.lowest = data_.highest = clocks;
+    for (size_t i = 0; i < clocks.size(); i++) {
+        data_.lowest[i] = std::min(data_.lowest[i], clocks[i]);
+        data_.highest[i] = std::max(data_.highest[i], clocks[i]);
+    }
     data_.gpus = gpus;
     data_.freeRam = mem.ullAvailPhys;
     std::vector<Reading>& h = data_.history;
@@ -80,22 +86,30 @@ void Monitor::sample() {
     notify();
 }
 
+static int currentCore(const Topology& t) {
+    PROCESSOR_NUMBER at;
+    GetCurrentProcessorNumberEx(&at);
+    for (size_t i = 0; i < t.cores.size(); i++)
+        if (t.cores[i].group == at.Group && (t.cores[i].mask >> at.Number & 1)) return (int)i;
+    return -1;
+}
+
 void Monitor::bench() {
     BenchResult result = BenchResult();
     bool done = runBench(machine_.topology, tsc_.mhz(),
                          [this](double p) {
+                             // The one-thread half runs on this very thread.
+                             int core = p < 0.5 ? currentCore(machine_.topology) : -1;
                              AcquireSRWLockExclusive(&lock_);
                              data_.benchProgress = p;
+                             data_.benchCore = core;
                              ReleaseSRWLockExclusive(&lock_);
                              notify();
                          },
                          &quit_, &result);
     AcquireSRWLockExclusive(&lock_);
     data_.benchRunning = false;
-    if (done) {
-        data_.benchDone = true;
-        data_.bench = result;
-    }
+    if (done) data_.runs.push_back(result);
     ReleaseSRWLockExclusive(&lock_);
     notify();
 }

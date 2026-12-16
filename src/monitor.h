@@ -13,14 +13,15 @@ struct Reading {
 };
 
 struct LiveData {
-    std::vector<double> coreMHz;
+    std::vector<double> coreMHz, lowest, highest;  // per core; the last two since startup
     std::vector<Reading> history;  // fastest core over the last minute, newest last
     double tscMHz;
     std::vector<GpuLive> gpus;
     unsigned long long freeRam;
-    bool benchRunning, benchDone;
+    bool benchRunning;
     double benchProgress;
-    BenchResult bench;
+    int benchCore;                  // core the one-thread run is on right now, or -1
+    std::vector<BenchResult> runs;  // newest last
 };
 
 class Monitor {

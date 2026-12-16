@@ -77,6 +77,8 @@ static void testBrand() {
     EQUAL(cleanBrand("Intel(R) Core(TM) Ultra 7 155H"), "Intel Core Ultra 7 155H");
     EQUAL(cleanBrand("AMD Ryzen 7 5800X 8-Core Processor             "), "AMD Ryzen 7 5800X");
     EQUAL(cleanBrand("AMD Ryzen 7 5700G with Radeon Graphics         "), "AMD Ryzen 7 5700G");
+    EQUAL(cleanBrand("AMD Ryzen 7 7840U w/ Radeon  780M Graphics     "), "AMD Ryzen 7 7840U");
+    EQUAL(cleanBrand("AMD Ryzen Threadripper PRO 7985WX 64-Cores     "), "AMD Ryzen Threadripper PRO 7985WX");
     EQUAL(cleanBrand("Intel(R) Xeon(R) CPU           X5650  @ 2.67GHz"), "Intel Xeon X5650");
     EQUAL(cleanBrand(""), "");
 }
@@ -199,7 +201,13 @@ static void testBoard() {
     EQUAL(s.boardModel, "PRIME B450M-A");
     Machine m = Machine();
     m.smbios = s;
-    EQUAL(boardTitle(m), "ASUSTeK COMPUTER INC. PRIME B450M-A");
+    EQUAL(boardTitle(m), "ASUS PRIME B450M-A");
+    EQUAL(shortMaker("Micro-Star International Co., Ltd."), "MSI");
+    EQUAL(shortMaker("Biostar Group"), "Biostar Group");
+
+    m.smbios.systemMaker = "HP";  // the maker is not said twice
+    m.smbios.systemModel = "HP EliteBook 840 G5";
+    EQUAL(boardTitle(m), "HP EliteBook 840 G5");
 }
 
 // Whatever the firmware puts in the table, the parser has to stay inside it.

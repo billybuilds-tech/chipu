@@ -58,8 +58,10 @@ std::string cleanBrand(const std::string& brand) {
     std::string s = brand;
     size_t at = s.find('@');
     if (at != std::string::npos) s.erase(at);
-    size_t with = s.find(" with Radeon");
-    if (with != std::string::npos) s.erase(with);
+    for (const char* graphics : {" with Radeon", " w/ Radeon"}) {
+        size_t with = s.find(graphics);
+        if (with != std::string::npos) s.erase(with);
+    }
     eraseAll(s, "(R)");
     eraseAll(s, "(TM)");
     eraseAll(s, "(tm)");
@@ -75,7 +77,8 @@ std::string cleanBrand(const std::string& brand) {
         std::string word = s.substr(i, end - i);
         i = end;
         // "8-Core" repeats the core count; "11th Gen" repeats the model number.
-        bool coreCount = word.size() > 5 && word.compare(word.size() - 5, 5, "-Core") == 0;
+        bool coreCount = isdigit((unsigned char)word[0]) &&
+                         (word.find("-Core") != std::string::npos);
         bool ordinal = word.size() > 2 && isdigit((unsigned char)word[0]) &&
                        word.compare(word.size() - 2, 2, "th") == 0;
         if (word.empty() || coreCount || ordinal || word == "Gen") continue;

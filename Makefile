@@ -8,7 +8,7 @@ LIBS     = -ld2d1 -ldwrite -ldxgi -ldwmapi -lsetupapi -lcomdlg32 -lgdi32 -lole32
 
 SOURCES  = $(wildcard src/*.cpp)
 OBJECTS  = $(SOURCES:src/%.cpp=build/%.o)
-TESTED   = $(filter-out build/main.o build/window.o build/painter.o build/monitor.o,$(OBJECTS))
+TESTED   = $(filter-out $(addprefix build/,main.o window.o painter.o portrait.o monitor.o),$(OBJECTS))
 
 all: chipu.exe
 

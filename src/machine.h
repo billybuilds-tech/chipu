@@ -26,6 +26,8 @@ struct Machine {
     const PciDevice* find(uint32_t vendor, uint32_t device) const;
     std::vector<const PciDevice*> linkedDevices() const;  // devices on a PCIe link
     std::string coreName(size_t index) const;             // "Core 3", "P-core 1"
+    bool integrated(const Gpu& gpu) const;                // part of the processor
+    bool hasIntegratedGpu() const;
 };
 
 struct Field {
@@ -38,6 +40,7 @@ Machine readMachine();
 std::vector<Field> processorFields(const Machine& m);
 std::vector<Field> boardFields(const Machine& m);
 std::vector<Field> gpuFields(const Machine& m, const Gpu& g, const GpuLive& live);
+std::string shortMaker(const std::string& maker);  // "ASUSTeK COMPUTER INC." -> "ASUS"
 std::string boardTitle(const Machine& m);
 std::string memoryTitle(const Machine& m);
 std::string memorySummary(const Machine& m);

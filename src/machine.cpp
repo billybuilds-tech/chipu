@@ -104,6 +104,20 @@ std::string Machine::coreName(size_t index) const {
     return format("%s-core %d", fast ? "P" : "E", same);
 }
 
+// Intel puts its integrated graphics on bus 0. AMD does not, but reserves only
+// a little memory for it, while its cards start at 2 GB.
+bool Machine::integrated(const Gpu& gpu) const {
+    const PciDevice* d = find(gpu.vendor, gpu.device);
+    if (gpu.vendor == 0x8086) return d && d->bus == 0;
+    return gpu.vendor == 0x1002 && gpu.dedicatedBytes < (1ull << 30);
+}
+
+bool Machine::hasIntegratedGpu() const {
+    for (const Gpu& g : gpus)
+        if (integrated(g)) return true;
+    return false;
+}
+
 std::string withoutMarks(std::string s) {
     const char* marks[] = {"(R)", "(TM)", "(r)", "(tm)"};
     for (const char* m : marks)
@@ -173,9 +187,18 @@ std::vector<Field> gpuFields(const Machine& m, const Gpu& g, const GpuLive& live
     return f;
 }
 
+std::string shortMaker(const std::string& maker) {
+    const char* known[][2] = {{"ASUSTeK", "ASUS"},     {"Micro-Star", "MSI"}, {"Gigabyte", "Gigabyte"},
+                              {"Hewlett-Packard", "HP"}, {"LENOVO", "Lenovo"}, {"Dell", "Dell"},
+                              {"Intel", "Intel"}};
+    for (const auto& k : known)
+        if (maker.compare(0, strlen(k[0]), k[0]) == 0) return k[1];
+    return maker;
+}
+
 std::string boardTitle(const Machine& m) {
     const Smbios& s = m.smbios;
-    std::string maker = s.systemModel.empty() ? s.boardMaker : s.systemMaker;
+    std::string maker = shortMaker(s.systemModel.empty() ? s.boardMaker : s.systemMaker);
     std::string model = s.systemModel.empty() ? s.boardModel : s.systemModel;
     if (model.compare(0, maker.size(), maker) == 0) maker = "";  // "HP" + "HP EliteBook"
     std::string t = trim(maker + " " + model);

@@ -3,35 +3,42 @@
 A small Windows program that shows what is inside a computer: processor, live core clocks, board,
 memory and graphics. *Chipu* is Swahili for chip.
 
-![The CPU page of chipu on a laptop with a Core i7-8650U](docs/cpu.png)
+![The Processor page of chipu on a laptop with a Core i7-8650U](docs/processor.png)
 
 It does the everyday part of what CPU-Z does, without a kernel driver and without administrator
-rights. The whole program is one 700 KB `.exe` with nothing to install.
+rights. The whole program is one `.exe` of about 770 KB with nothing to install.
 
 ## What it shows
 
 | Page | Content |
 |---|---|
-| CPU | Name, code name, process, socket, CPUID signature, microcode, instruction sets, caches |
+| Processor | Name, code name, process, socket, CPUID signature, microcode, instruction sets, caches |
 | Clocks | Speed of every core, updated each second, and a one-minute history |
 | Board | Maker, model, chipset, BIOS, Secure Boot, and the PCI Express link of each device |
 | Memory | Every slot with its module: size, type, speed, maker, part number |
 | Graphics | Adapter, memory, driver, and clocks and temperature when the driver reports them |
-| Bench | A short score for one thread and for all threads |
+| Benchmark | A short score for one thread and for all threads |
 
-"Copy report" and "Save report" give everything as plain text. Serial numbers are left out, so the
+![The Board page, with memory, processor, SSD and Wi-Fi joined by their PCI Express lanes](docs/board.png)
+
+The drawing at the top of each page is made from the same readings as the text below it. The processor
+has one tile per core, which gets brighter as that core speeds up. The board shows every memory slot,
+filled or empty, and one track per PCI Express lane for up to four devices. The counts are real. The
+positions are not, and the map does not tell whether a device hangs on the processor or the chipset.
+
+Click a value to copy it. "Copy report" and "Save report" give everything as plain text. Serial numbers are left out, so the
 report is safe to post when you ask for help. From a terminal:
 
 ```
 chipu.exe --report report.txt
 ```
 
-Number keys 1 to 6 switch pages, Ctrl+C copies the report and Ctrl+S saves it. The window follows the
-light or dark mode of Windows.
+The keys 1 to 6 or Up and Down switch pages, Ctrl+C copies the report and Ctrl+S saves it. The window
+follows the light or dark mode of Windows.
 
 ## Measuring a clock without a driver
 
-![The Clocks page, with a gap in the history where the benchmark ran](docs/clocks.png)
+![The Clocks page, with gaps in the history where the benchmark ran](docs/clocks.png)
 
 Tools like this one normally load a kernel driver, because the registers that hold the clock speed
 cannot be read by an ordinary program. chipu times the processor instead.
@@ -50,7 +57,7 @@ full load on the Core i7-8650U:
 | Windows counter | 3,946 MHz |
 
 The multiplier and bus speed are worked out from that clock. On this laptop an idle core measures
-797.5 MHz, which is 8 x 99.69 MHz. If a reading does not fit a whole multiplier, the CPU page says
+797.5 MHz, which is 8 x 99.69 MHz. If a reading does not fit a whole multiplier, the page says
 "100 MHz (nominal)" instead of inventing a bus speed.
 
 The code is in [src/clock.cpp](src/clock.cpp).
@@ -73,9 +80,12 @@ The code is in [src/clock.cpp](src/clock.cpp).
 - The 3-cycle figure holds for Intel Core since Nehalem, for Intel E-cores and for AMD Zen. AMD's
   Bulldozer family and the first Atoms take longer per multiplication, so their clocks read too low.
 - Intel's driver for the UHD 620 reports neither clock nor temperature, and the Graphics page says so.
-- The benchmark compares computers only roughly. On the test laptop the one-thread score stayed
-  between 8,900 and 10,100 in ten runs on the charger, while the all-thread score moved between
-  39,000 and 53,000.
+- The benchmark compares computers only roughly. In fifteen runs on the charger, the test laptop scored
+  between 8,900 and 10,100 on one thread and between 39,000 and 55,000 on all of them. In two other
+  runs the core stayed near 3.2 GHz instead of 4.2 GHz and the one-thread score fell to about 7,100
+  and 7,500, so the page lists the clock next to each score.
+- While it is open, chipu uses 1 to 5% of one core on that laptop, most of it for drawing. Sampling
+  stops when the window is minimized.
 - The window is drawn with Direct2D and does not work with screen readers. The text report does.
 
 ## Building
