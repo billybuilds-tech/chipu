@@ -91,6 +91,26 @@ Topology readTopology() {
     return t;
 }
 
+PinnedTo::PinnedTo(const Core& core) : group_(0), mask_(0) {
+    GROUP_AFFINITY want, old;
+    memset(&want, 0, sizeof want);
+    want.Group = core.group;
+    want.Mask = core.mask & (~core.mask + 1);
+    ok_ = SetThreadGroupAffinity(GetCurrentThread(), &want, &old) != 0;
+    if (!ok_) return;
+    group_ = old.Group;
+    mask_ = old.Mask;
+}
+
+PinnedTo::~PinnedTo() {
+    if (!ok_) return;
+    GROUP_AFFINITY old;
+    memset(&old, 0, sizeof old);
+    old.Group = group_;
+    old.Mask = mask_;
+    SetThreadGroupAffinity(GetCurrentThread(), &old, NULL);
+}
+
 std::string describeCores(const Topology& t) {
     std::string s = format("%d cores, %d threads", (int)t.cores.size(), t.logical);
     if (!t.hybrid()) return s;

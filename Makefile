@@ -18,7 +18,7 @@ chipu.exe: $(OBJECTS) build/chipu.res.o
 build/%.o: src/%.cpp | build
 	$(CXX) $(CXXFLAGS) -MMD -MP -c -o $@ $<
 
-build/chipu.res.o: assets/chipu.rc assets/chipu.ico assets/chipu.manifest | build
+build/chipu.res.o: assets/chipu.rc assets/chipu.ico assets/chipu.manifest $(wildcard third_party/pawnio/*.bin) | build
 	$(WINDRES) --include-dir=assets -O coff -o $@ $<
 
 build/tests.exe: tests/tests.cpp $(TESTED) | build

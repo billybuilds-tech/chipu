@@ -7,6 +7,7 @@
 #include "battery.h"
 #include "bench.h"
 #include "machine.h"
+#include "pawnio.h"
 #include "sensors.h"
 #include "storage.h"
 
@@ -20,6 +21,7 @@ struct LiveData {
     std::vector<Reading> history;  // over the last minute, newest last; the clock is the fastest core
     double tscMHz;
     Sensed processor;
+    DriverReading driver;
     std::vector<GpuLive> gpus;
     std::vector<DriveHealth> drives;     // in the order of Machine::drives
     std::vector<BatteryLive> batteries;  // in the order of Machine::batteries
@@ -38,6 +40,7 @@ public:
     ~Monitor();
     LiveData snapshot();
     void startBench();
+    bool driverReady() const { return pawnIo_.ready(); }
     void setPaused(bool paused);  // a minimized window has no use for samples
 
 private:
@@ -52,6 +55,7 @@ private:
     UINT message_;
     TscClock tsc_;
     Sensors sensors_;
+    PawnIo pawnIo_;
     ULONGLONG drivesReadAt_;
     SRWLOCK lock_;
     LiveData data_;

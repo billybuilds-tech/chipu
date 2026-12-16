@@ -9,6 +9,21 @@ struct Sensed {  // 0 when the computer does not report it
     double celsius, watts;
 };
 
+// Some firmware stops updating its thermal zone. The test laptop went on saying
+// 85 °C, idle and at full load, while its processor was at 44 °C. So a temperature
+// counts only while it keeps changing.
+class MovingOnly {
+public:
+    static const int kStillMs = 120000;
+
+    MovingOnly() : last_(0), changedAt_(0) {}
+    double pass(double value, ULONGLONG now);  // the value, or 0 while it stands still
+
+private:
+    double last_;
+    ULONGLONG changedAt_;  // 0 until the first change
+};
+
 class Sensors {
 public:
     Sensors();
@@ -21,6 +36,7 @@ private:
 
     HANDLE query_, zones_, meters_;
     ULONGLONG readAt_;
+    MovingOnly temperature_;
 };
 
 // Firmware names its thermal zones freely, so only a zone that says it is the

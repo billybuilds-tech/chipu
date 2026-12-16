@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 
 #include <cstring>
@@ -15,7 +16,11 @@ static int writeReport(const wchar_t* path) {
     std::vector<double> cores;
     for (const Core& c : m.topology.cores) cores.push_back(measureCore(c, tsc));
     Sensors sensors;
-    std::string text = makeReport(m, cores, tsc, sensors.read(), NULL);
+    PawnIo pawnIo(m.cpu);
+    Sensed processor = sensors.read();
+    DriverReading driver = pawnIo.read(m.topology);
+    if (driver.celsius > 0) processor.celsius = driver.celsius;
+    std::string text = makeReport(m, cores, tsc, processor, driver, NULL);
 
     HANDLE out;
     if (path) {
@@ -38,6 +43,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc > 1 && wcscmp(argv[1], L"--report") == 0) return writeReport(argc > 2 ? argv[2] : NULL);
 
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);  // for opening links
     Machine machine = readMachine();
     Window window(machine);
     if (!window.create(instance)) return 1;

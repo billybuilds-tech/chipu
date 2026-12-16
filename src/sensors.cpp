@@ -52,6 +52,12 @@ static std::vector<Value> values(HANDLE counter) {
     return out;
 }
 
+double MovingOnly::pass(double value, ULONGLONG now) {
+    if (last_ > 0 && value != last_) changedAt_ = now;
+    last_ = value;
+    return changedAt_ && now - changedAt_ < (ULONGLONG)kStillMs ? value : 0;
+}
+
 Sensors::Sensors() : query_(NULL), zones_(NULL), meters_(NULL), readAt_(0) {
     if (PdhOpenQueryW(NULL, 0, &query_) != ERROR_SUCCESS) {
         query_ = NULL;
@@ -85,6 +91,7 @@ Sensed Sensors::read() {
         double celsius = v.value / 10 - 273.15;  // the counter is in tenths of a kelvin
         if (isProcessorZone(v.name) && celsius > 1 && celsius < 125) s.celsius = std::max(s.celsius, celsius);
     }
+    s.celsius = temperature_.pass(s.celsius, readAt_);
     for (const Value& v : values(meters_))
         if (isPackageMeter(v.name) && v.value > 0 && v.value < 2e6) s.watts += v.value / 1000;
     return s;

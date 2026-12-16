@@ -3,8 +3,8 @@
 #include <algorithm>
 
 Monitor::Monitor(const Machine& machine, HWND window, UINT message)
-    : machine_(machine), window_(window), message_(message), drivesReadAt_(0), data_(), quit_(0),
-      paused_(0), benchWanted_(0) {
+    : machine_(machine), window_(window), message_(message), pawnIo_(machine.cpu), drivesReadAt_(0), data_(),
+      quit_(0), paused_(0), benchWanted_(0) {
     InitializeSRWLock(&lock_);
     wake_ = CreateEventW(NULL, FALSE, FALSE, NULL);
     thread_ = CreateThread(NULL, 0, entry, this, 0, NULL);
@@ -67,6 +67,8 @@ void Monitor::sample() {
     mem.dwLength = sizeof mem;
     GlobalMemoryStatusEx(&mem);
     Sensed processor = sensors_.read();
+    DriverReading driver = pawnIo_.read(machine_.topology);
+    if (driver.celsius > 0) processor.celsius = driver.celsius;
     std::vector<BatteryLive> batteries;
     for (const Battery& b : machine_.batteries) batteries.push_back(readBatteryLive(b));
 
@@ -91,6 +93,7 @@ void Monitor::sample() {
         data_.highest[i] = std::max(data_.highest[i], clocks[i]);
     }
     data_.processor = processor;
+    data_.driver = driver;
     data_.gpus = gpus;
     data_.drives = drives;
     data_.batteries = batteries;

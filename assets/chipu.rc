@@ -3,9 +3,14 @@
 1 ICON "chipu.ico"
 1 RT_MANIFEST "chipu.manifest"
 
+// Signed by the makers of PawnIO. See third_party/pawnio/README.md.
+INTELMSR RCDATA "../third_party/pawnio/IntelMSR.bin"
+INTELMCHBAR RCDATA "../third_party/pawnio/IntelMCHBAR.bin"
+AMDFAMILY17 RCDATA "../third_party/pawnio/AMDFamily17.bin"
+
 1 VERSIONINFO
-FILEVERSION 0,2,0,0
-PRODUCTVERSION 0,2,0,0
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -14,9 +19,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "chipu, a hardware viewer"
-            VALUE "FileVersion", "0.2.0"
+            VALUE "FileVersion", "0.3.0"
             VALUE "ProductName", "chipu"
-            VALUE "ProductVersion", "0.2.0"
+            VALUE "ProductVersion", "0.3.0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Billy Patrick"
         END
     END

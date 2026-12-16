@@ -6,7 +6,8 @@ to the health of the drives and the battery. *Chipu* is Swahili for chip.
 ![The Processor page of chipu on a laptop with a Core i7-8650U](docs/processor.png)
 
 It does the everyday part of what CPU-Z does, without a kernel driver and without administrator
-rights. The whole program is one `.exe` of about 830 KB with nothing to install.
+rights. The whole program is one `.exe` of about 880 KB with nothing to install. Core voltage and memory
+timings are the exception: they need [a driver that you install yourself](#core-voltage-and-memory-timings).
 
 ## Download
 
@@ -18,10 +19,10 @@ signed, so SmartScreen may warn you the first time. You can also [build it yours
 
 | Page | Content |
 |---|---|
-| Processor | Name, code name, process, socket, CPUID signature, microcode, instruction sets, caches, temperature, power |
+| Processor | Name, code name, process, socket, CPUID signature, microcode, instruction sets, caches, temperature, power, and core voltage with the driver |
 | Clocks | Speed of every core, updated each second, with a one-minute history of clock, temperature and power |
 | Board | Maker, model, chipset, BIOS, Secure Boot, and the PCI Express link of each device |
-| Memory | Every slot with its module: size, type, speed, maker, part number |
+| Memory | Every slot with its module: size, type, speed, maker, part number, and the timings with the driver |
 | Storage | Each drive with its health, temperature, wear, data written and hours of use, and its volumes |
 | Graphics | Adapter, memory, driver, and clocks and temperature when the driver reports them |
 | Battery | Charge, what it holds now against what it was made to hold, cycles, power in or out |
@@ -86,19 +87,58 @@ The code is in [src/clock.cpp](src/clock.cpp).
 - DXGI lists the graphics adapters. Their clocks and temperatures come from the same gdi32 calls that
   Task Manager uses.
 - The temperature and power of the processor come from two sets of Windows performance counters,
-  "Thermal Zone Information" and "Energy Meter". The temperature is one value for the whole processor.
+  "Thermal Zone Information" and "Energy Meter". The temperature is one value for the whole processor, and
+  with PawnIO it comes from the processor itself.
 - Drives answer a storage query that needs no access rights. For an NVMe drive it returns the health
   log, which has the wear, the hours and the data written.
 - Batteries are asked through the Windows battery driver. On the test laptop the capacities and the
   cycle count match those in `powercfg /batteryreport`.
 
+## Core voltage and memory timings
+
+These two sit in registers that only a kernel driver can read. chipu does not bring one. It can use
+[PawnIO](https://pawnio.eu), a signed driver made by other people, and the "More sensors" page leads
+through the two steps:
+
+1. Install PawnIO from its site, or with `winget install namazso.PawnIO`.
+2. Let chipu restart as administrator, because the driver answers only to administrators.
+
+The voltage then appears on the Processor page and the timings on the Memory page, and both go into the
+report. The "More sensors" page itself disappears. On Intel the temperature also comes from the processor
+then, instead of from Windows.
+
+An idle laptop slows its memory down and changes the timings with it. So chipu keeps the memory busy for
+half a second when it starts, and shows the timings at full speed next to the current ones. This is what it
+read on the Core i7-8650U with two DDR4 modules that run at 2400 MT/s:
+
+| | Idle | Under load |
+|---|---:|---:|
+| Memory speed | 1333 MT/s | 2400 MT/s |
+| CL-tRCD-tRP-tRAS | 10-10-10-28 | 17-17-17-39 |
+| Highest core voltage | 0.608 V | 1.211 V |
+
+The firmware gives the same 2400 MT/s, and 17-17-17-39 is the standard timing for that speed.
+
+chipu only reads. PawnIO runs small signed modules, and the three that chipu carries are listed in
+[third_party/pawnio](third_party/pawnio). The Intel voltage module can also write some registers, but
+chipu never calls that part.
+
+Which register holds which timing differs between processor generations. The table in
+[src/registers.cpp](src/registers.cpp) covers Intel Core from the second generation on, with gaps, and
+desktop and laptop AMD Zen. For the rest the page says "Not reported". The voltage of AMD Zen 4 and later is
+missing too.
+
 ## Limits
 
-- Core voltage and memory timings need a kernel driver, so they are not shown.
+- Core voltage and memory timings have been read on one processor only, the i7-8650U. The register layouts
+  of the others come from Intel's datasheets and from Memtest86+, and are tested with made-up registers. I
+  have not compared the voltage with another program.
 - Not every computer reports the temperature and power of its processor. Firmware names its thermal
   zones freely, and chipu only trusts one that has "CPU" in its name. Otherwise it says "Not reported".
-- The temperature rises and falls with the load, up to 98 °C on the test laptop, but I have not compared
-  it with another program.
+- The temperature from Windows can get stuck. On the test laptop it first followed the load up to 98 °C.
+  Later it stayed at 85 °C, idle and at full load, while the idle processor itself said 44 °C. So without
+  PawnIO, chipu shows it only while it keeps changing. It starts as "Not reported", and `--report` leaves it
+  at that.
 - Wear and hours are read from NVMe drives only. SATA and USB drives show less.
 - I have only run it on one computer, an HP EliteBook 840 G5. The tests cover other processors through
   their known CPUID signatures, not on real hardware.
@@ -109,7 +149,7 @@ The code is in [src/clock.cpp](src/clock.cpp).
   between 8,900 and 10,100 on one thread and between 39,000 and 55,000 on all of them. In two other
   runs the core stayed near 3.2 GHz instead of 4.2 GHz and the one-thread score fell to about 7,100
   and 7,500, so the page lists the clock next to each score.
-- While it is open, chipu uses 1 to 5% of one core on that laptop, most of it for drawing. Sampling
+- While it is open, chipu uses 1 to 6% of one core on that laptop, most of it for drawing. Sampling
   stops when the window is minimized.
 - The window is drawn with Direct2D and does not work with screen readers. The text report does.
 
@@ -127,4 +167,5 @@ tables, each placed against a protected memory page, so reading one byte too far
 
 ## License
 
-[MIT](LICENSE). chipu is not affiliated with CPUID, the makers of CPU-Z.
+[MIT](LICENSE), except for the three PawnIO modules in [third_party/pawnio](third_party/pawnio), which are
+under the LGPL 2.1. chipu is not affiliated with CPUID, the makers of CPU-Z, or with PawnIO.

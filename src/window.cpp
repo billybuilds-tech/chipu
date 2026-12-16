@@ -3,6 +3,7 @@
 #include <windowsx.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <cmath>
@@ -37,7 +38,7 @@ struct PageInfo {
 };
 const PageInfo kPages[] = {{"Processor", 0xE950}, {"Clocks", 0xE9D9},   {"Board", 0xF246},
                            {"Memory", 0xE964},    {"Storage", 0xEDA2},  {"Graphics", 0xF211},
-                           {"Battery", 0xE83F},   {"Benchmark", 0xEC4A}};
+                           {"Battery", 0xE83F},   {"Benchmark", 0xEC4A}, {"More sensors", 0xEA18}};
 
 float windowDpi(HWND w) {
     typedef UINT(WINAPI * Fn)(HWND);
@@ -86,6 +87,7 @@ Window::Window(const Machine& machine)
     for (int i = 0; i < kPageCount; i++) {
         if (i == kStorage && machine.drives.empty()) continue;
         if (i == kBattery && machine.batteries.empty()) continue;
+        if (i == kMore && (machine.virtualMachine || !PawnIo::supports(machine.cpu))) continue;
         pages_.push_back(i);
     }
 }
@@ -106,6 +108,7 @@ bool Window::create(HINSTANCE instance) {
     fitToScreen();
     applyTheme();
     monitor_.reset(new Monitor(machine_, hwnd_, kSampleMessage));
+    if (monitor_->driverReady()) pages_.erase(std::remove(pages_.begin(), pages_.end(), int(kMore)), pages_.end());
     ShowWindow(hwnd_, SW_SHOWDEFAULT);
     return true;
 }
@@ -312,6 +315,10 @@ void Window::run(int command) {
     } else if (command == kRunBench) {
         monitor_->startBench();
         live_ = monitor_->snapshot();
+    } else if (command == kGetDriver) {
+        ShellExecuteW(hwnd_, L"open", L"https://pawnio.eu", NULL, NULL, SW_SHOWNORMAL);
+    } else if (command == kElevate) {
+        restartElevated();
     } else if (command >= kValue) {
         size_t i = command - kValue;
         if (i < values_.size() && copyText(values_[i])) say("Copied: " + values_[i]);
@@ -326,7 +333,7 @@ void Window::run(int command) {
 }
 
 std::string Window::report() {
-    return makeReport(machine_, live_.coreMHz, live_.tscMHz, live_.processor,
+    return makeReport(machine_, live_.coreMHz, live_.tscMHz, live_.processor, live_.driver,
                       live_.runs.empty() ? NULL : &live_.runs.back());
 }
 
@@ -382,6 +389,22 @@ void Window::saveReport() {
     say(ok ? "Report saved" : "The file could not be written. Choose another folder.");
 }
 
+void Window::restartElevated() {
+    wchar_t path[MAX_PATH];
+    SHELLEXECUTEINFOW s;
+    memset(&s, 0, sizeof s);
+    s.cbSize = sizeof s;
+    s.hwnd = hwnd_;
+    s.lpVerb = L"runas";
+    s.lpFile = path;
+    s.nShow = SW_SHOWNORMAL;
+    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+    if (length && length < MAX_PATH && ShellExecuteExW(&s))
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    else
+        say("chipu was not restarted");
+}
+
 void Window::paint() {
     if (!paint_.begin(hwnd_, dpi_, theme_)) return;
     hits_.clear();
@@ -396,6 +419,7 @@ void Window::paint() {
         case kGraphics: drawGraphics(); break;
         case kBattery: drawBattery(); break;
         case kBench: drawBench(); break;
+        case kMore: drawMore(); break;
     }
     drawMessage();
     for (const Hit& h : hits_) {
@@ -467,6 +491,15 @@ void Window::bandFacts(const std::vector<std::string>& facts) {
     }
 }
 
+void Window::bandButton(const std::string& label, int command) {
+    const BoardColors& c = boardColors();
+    Box b = {kX, kBand - 58, std::max(136.f, paint_.width(label, kStrong) + 36), 34};
+    paint_.fill(b, c.gold, 4);
+    if (hover_ == command) paint_.outline(b, c.silk, 4, 1);
+    paint_.text(label, b, kStrong, c.onLit, kCenter);
+    hits_.push_back(Hit{b, command});
+}
+
 float Window::sectionTitle(const std::string& s, float x, float y, float w) {
     paint_.text(s, {x, y, w, 24}, kStrong, theme_.ink);
     paint_.hairline(x, y + 27.5f, x + w, y + 27.5f, theme_.ink);
@@ -533,7 +566,7 @@ void Window::drawCpu() {
     BusEstimate bus = estimateBus(core);
     const bool sampled = live_.tscMHz > 0;
     float left = sectionTitle("Right now", kX, y, kColumn);
-    Field clocks[] = {
+    std::vector<Field> clocks = {
         {"Fastest core", mhz(core)},
         {"Multiplier",
          core > 0 ? format("x %.*f", bus.fromMeasurement ? 0 : 1, bus.multiplier) : "..."},
@@ -544,6 +577,9 @@ void Window::drawCpu() {
         {"Power", sampled ? watts(live_.processor.watts) : "..."},
         {"TSC", sampled ? format("%.2f MHz", live_.tscMHz) : "..."},
     };
+    // Where this pushes the TSC off the page, the report still has it.
+    if (live_.driver.ready || live_.driver.needsAdmin)
+        clocks.insert(clocks.end() - 1, Field{"Core voltage", voltageText(live_.driver)});
     for (const Field& f : clocks) {
         if (left + kRow > kHeight) break;
         fieldRow(f, kX, left, kColumn, 112);
@@ -768,6 +804,7 @@ void Window::drawMemory() {
                     kRight);
     }
     y += 36;
+    if (live_.driver.ready || live_.driver.needsAdmin) y = fieldGrid(timingFields(live_.driver), y - 8) + 14;
     const std::vector<MemoryModule>& modules = machine_.smbios.modules;
     const float blockH = 28 + 4 * kRow + 16;
     for (size_t i = 0; i < modules.size(); i++) {
@@ -915,11 +952,7 @@ void Window::drawBench() {
         paint_.bar(track, live_.benchProgress, c.gold);
         paint_.text(all ? "All threads" : "One thread", {kX, kBand - 66, kBandText, 22}, kBody, c.silk);
     } else {
-        Box b = {kX, kBand - 58, 136, 34};
-        paint_.fill(b, c.gold, 4);
-        if (hover_ == kRunBench) paint_.outline(b, c.silk, 4, 1);
-        paint_.text(live_.runs.empty() ? "Run benchmark" : "Run again", b, kStrong, c.onLit, kCenter);
-        hits_.push_back(Hit{b, kRunBench});
+        bandButton(live_.runs.empty() ? "Run benchmark" : "Run again", kRunBench);
     }
     drawProcessor(paint_, area, machine_, view);
 
@@ -960,4 +993,31 @@ void Window::drawBench() {
         "and a sort of 512 numbers, so it covers floating point math and branches. Close other programs "
         "and plug in the charger for a fair result.",
         kX, y, 560, kBody, theme_.muted);
+}
+
+// The way to the values that need a driver. The page goes away once they are there.
+void Window::drawMore() {
+    const bool installed = PawnIo::installed(), elevated = PawnIo::elevated();
+    Box area = band("More sensors", "Core voltage and memory timings, with a driver that you install yourself.");
+    DieView view = {std::vector<double>(machine_.topology.cores.size(), 0.06), std::vector<double>(),
+                    machine_.hasIntegratedGpu(), false};
+    drawProcessor(paint_, area, machine_, view);
+    const bool restart = installed && !elevated;
+    bandButton(restart ? "Restart as administrator" : "Open pawnio.eu", restart ? kElevate : kGetDriver);
+
+    float y = fieldGrid({{"PawnIO", installed ? "Installed" : "Not installed"},
+                         {"Administrator", elevated ? "Yes" : "No"}},
+                        kBodyTop - 6) + 18;
+    const char* step =
+        restart ? "PawnIO answers only to administrators, so chipu has to start again with those rights. Windows "
+                  "will ask you to confirm."
+        : installed ? "PawnIO is installed but did not answer. Install the latest version from pawnio.eu, then start "
+                      "chipu again."
+                    : "Only a kernel driver can read the registers that hold these values. chipu uses PawnIO, a "
+                      "signed driver from pawnio.eu that is made by other people. Run its setup to the end, then come "
+                      "back to this page for the last step.";
+    y += paint_.paragraph(step, kX, y, 560, kBody, theme_.ink) + 12;
+    paint_.paragraph("The voltage then appears on the Processor page and the timings on the Memory page. chipu reads "
+                     "them and changes no setting. All other pages work without the driver.",
+                     kX, y, 560, kBody, theme_.muted);
 }

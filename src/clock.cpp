@@ -85,14 +85,8 @@ double measureCurrentCore(double tscMHz) {
 }
 
 double measureCore(const Core& core, double tscMHz) {
-    GROUP_AFFINITY want, old;
-    memset(&want, 0, sizeof want);
-    want.Group = core.group;
-    want.Mask = core.mask & (~core.mask + 1);  // first thread of the core
-    if (!SetThreadGroupAffinity(GetCurrentThread(), &want, &old)) return 0;
-    double mhz = measureCurrentCore(tscMHz);
-    SetThreadGroupAffinity(GetCurrentThread(), &old, NULL);
-    return mhz;
+    PinnedTo here(core);
+    return here.ok() ? measureCurrentCore(tscMHz) : 0;
 }
 
 BusEstimate estimateBus(double coreMHz) {

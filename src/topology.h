@@ -29,6 +29,22 @@ struct Topology {
     bool hybrid() const;
 };
 
+// Keeps the calling thread on the first thread of a core while it lives.
+class PinnedTo {
+public:
+    explicit PinnedTo(const Core& core);
+    ~PinnedTo();
+    bool ok() const { return ok_; }
+
+private:
+    PinnedTo(const PinnedTo&);
+    void operator=(const PinnedTo&);
+
+    uint16_t group_;
+    uint64_t mask_;  // where the thread could run before
+    bool ok_;
+};
+
 Topology readTopology();
 std::string describeCores(const Topology& t);  // "4 cores, 8 threads"
 std::string cacheLabel(const Cache& c);        // "L1 data"

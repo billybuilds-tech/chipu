@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,8 @@
 #include "clock.h"
 #include "identity.h"
 #include "machine.h"
+#include "pawnio.h"
+#include "registers.h"
 #include "sensors.h"
 #include "smbios.h"
 #include "storage.h"
@@ -384,7 +387,7 @@ static void testThisMachine() {
 // The report is meant to be shared, so no serial number may reach it.
 static void testReportHasNoSerials() {
     Machine m = readMachine();
-    std::string text = makeReport(m, {}, 0, Sensed(), NULL);
+    std::string text = makeReport(m, {}, 0, Sensed(), DriverReading(), NULL);
     CHECK(text.find("Processor") != std::string::npos);
 
     UINT size = GetSystemFirmwareTable(0x52534D42, 0, NULL, 0);
@@ -417,7 +420,7 @@ static void testReportHasNoSerials() {
 // the model name is read from.
 static void testReportHasNoDriveSerials() {
     Machine m = readMachine();
-    std::string text = makeReport(m, {}, 0, Sensed(), NULL);
+    std::string text = makeReport(m, {}, 0, Sensed(), DriverReading(), NULL);
     CHECK(m.drives.empty() || text.find(m.drives[0].model) != std::string::npos);
     for (const Drive& d : m.drives) {
         std::wstring path = L"\\\\.\\PhysicalDrive" + std::to_wstring(d.number);
@@ -432,6 +435,161 @@ static void testReportHasNoDriveSerials() {
         std::string serial = trim(&raw[at]);
         if (serial.size() >= 6) CHECK(text.find(serial) == std::string::npos);
     }
+}
+
+static void testFrozenTemperature() {
+    MovingOnly t;
+    EQUAL(t.pass(85, 1000), 0);
+    EQUAL(t.pass(85, 60000), 0);
+    EQUAL(t.pass(86, 61000), 86);
+    EQUAL(t.pass(86, 62000), 86);
+    EQUAL(t.pass(86, 61000 + MovingOnly::kStillMs), 0);
+    EQUAL(t.pass(44, 300000), 44);
+    EQUAL(MovingOnly().pass(0, 1000), 0);
+}
+
+static Controller controller(const char* vendor, uint32_t eax) {
+    return memoryController(decodeSignature(eax), vendor);
+}
+
+static void testControllers() {
+    CHECK(controller("GenuineIntel", 0x000806EA) == Controller::kSkylake);      // Core i7-8650U
+    CHECK(controller("GenuineIntel", 0x000206A7) == Controller::kSandyBridge);  // Core i7-2600K
+    CHECK(controller("GenuineIntel", 0x00090672) == Controller::kAlderLake);    // Core i9-12900K
+    CHECK(controller("GenuineIntel", 0x000A0660) == Controller::kUnknown);      // Core i7-10710U
+    CHECK(controller("AuthenticAMD", 0x00870F10) == Controller::kZenDdr4);      // Ryzen 5 3600
+    CHECK(controller("AuthenticAMD", 0x00A20F10) == Controller::kZenDdr4);      // Ryzen 9 5950X
+    CHECK(controller("AuthenticAMD", 0x00A60F12) == Controller::kZenDdr5);      // Ryzen 9 7950X
+    CHECK(controller("AuthenticAMD", 0x000806EA) == Controller::kUnknown);
+}
+
+typedef std::map<uint32_t, uint32_t> Registers;
+
+// "CL-tRCD-tRP-tRAS at MT/s" from made-up registers. One that is not in the map
+// cannot be read.
+static std::string timings(Controller c, const Registers& registers) {
+    Timings t = readTimings(c, [&](uint32_t offset, uint32_t* value) {
+        auto found = registers.find(offset);
+        if (found == registers.end()) return false;
+        *value = found->second;
+        return true;
+    });
+    return format("%d-%d-%d-%d at %d", t.cl, t.rcd, t.rp, t.ras, t.mts);
+}
+
+static void testTimings() {
+    const std::string none = "0-0-0-0 at 0";
+    // The other bits are set in some of these, to show that they are left out.
+    Registers skylake = {{0x500C, 8}, {0x4000, 0x2A9 << 20 | 39 << 8 | 17}, {0x4070, 16 << 21 | 17 << 16 | 0x8000},
+                         {0x5918, 0x1B0D0012}};
+    EQUAL(timings(Controller::kSkylake, skylake), "17-17-17-39 at 2400");
+    skylake[0x5918] = 0x80 | 30;  // counted in steps of 100 MHz
+    EQUAL(timings(Controller::kSkylake, skylake), "17-17-17-39 at 3000");
+    EQUAL(timings(Controller::kSkylake,
+                  {{0x500C, 0}, {0x4400, 32 << 8 | 15}, {0x4470, 15 << 16}, {0x5918, 16}}),
+          "15-15-15-32 at 2133");  // only the second channel has memory
+    EQUAL(timings(Controller::kRocketLake, {{0x500C, 8}, {0x4000, 36 << 9 | 18}, {0x4070, 16 << 16}}),
+          "16-18-18-36 at 0");
+    EQUAL(timings(Controller::kSandyBridge, {{0x5004, 1}, {0x4000, 24 << 16 | 9 << 8 | 9 << 4 | 9}}),
+          "9-9-9-24 at 0");
+    EQUAL(timings(Controller::kHaswell, {{0x5004, 1}, {0x4014, 11}, {0x4000, 28 << 10 | 12 << 5 | 11}}),
+          "11-11-12-28 at 0");
+    EQUAL(timings(Controller::kAlderLake,
+                  {{0xD80C, 0}, {0x1E000, 40}, {0x1E004, 39 << 19 | 77 << 10}, {0x1E070, 36 << 16}}),
+          "36-39-40-77 at 0");
+    EQUAL(timings(Controller::kMeteorLake, {{0xD80C, 0}, {0xD810, 8}, {0xE800, 45}, {0xE804, 90 << 13},
+                                            {0xE870, 46 << 16}, {0xE938, 44 << 22}}),
+          "46-44-45-90 at 0");
+    EQUAL(timings(Controller::kZenDdr4,
+                  {{0x50200, 48}, {0x50204, 19 << 24 | 18 << 16 | 36 << 8 | 16}, {0x50208, 20 << 16 | 54}}),
+          "16-18-20-36 at 0");
+    EQUAL(timings(Controller::kZenDdr5, {{0x50200, 3200}, {0x50204, 38 << 16 | 96 << 8 | 30}, {0x50208, 38 << 16}}),
+          "30-38-38-96 at 0");
+
+    skylake.erase(0x4070);
+    EQUAL(timings(Controller::kSkylake, skylake), none);
+    for (uint32_t same : {0u, 0xFFFFFFFFu}) {
+        for (Controller c : {Controller::kSandyBridge, Controller::kHaswell, Controller::kSkylake,
+                             Controller::kRocketLake, Controller::kAlderLake, Controller::kMeteorLake,
+                             Controller::kZenDdr4, Controller::kZenDdr5, Controller::kUnknown}) {
+            Timings t = readTimings(c, [same](uint32_t, uint32_t* value) { return *value = same, true; });
+            EQUAL(t.cl + t.rcd + t.rp + t.ras + t.mts, 0);
+        }
+    }
+}
+
+static void testVoltage() {
+    const uint32_t intel = voltageRegister(decodeSignature(0x000806EA), "GenuineIntel");
+    const uint32_t amd = voltageRegister(decodeSignature(0x00870F10), "AuthenticAMD");
+    EQUAL(intel, 0x198);
+    EQUAL(amd, 0xC0010293);
+    EQUAL(voltageRegister(decodeSignature(0x000106A5), "GenuineIntel"), 0);  // Core i7-920
+    EQUAL(voltageRegister(decodeSignature(0x00A60F12), "AuthenticAMD"), 0);  // Ryzen 9 7950X
+    EQUAL(coreVolts(intel, 0x00001C0000002A00), 0.875);
+    EQUAL(coreVolts(intel, 0x0000000000002A00), 0);
+    EQUAL(coreVolts(intel, ~0ull), 0);
+    CHECK(std::fabs(coreVolts(amd, 88 << 14 | 0x3FFF) - 1.0) < 1e-9);
+    EQUAL(coreVolts(amd, 0xFF << 14), 0);  // switched off
+}
+
+static void testPackageTemperature() {
+    EQUAL(packageCelsius(0x88340000, 0x00640000), 48);  // 52 below a limit of 100
+    EQUAL(packageCelsius(0x88000000, 0x00640000), 100);
+    EQUAL(packageCelsius(0x88340000, 0), 0);
+    EQUAL(packageCelsius(~0ull, 0x00640000), 0);
+}
+
+static void testDriverValues() {
+    DriverReading r = DriverReading();
+    r.ready = true;
+    EQUAL(voltageText(r), "Not reported");
+    EQUAL(timingFields(r).size(), 1);
+    EQUAL(timingFields(r)[0].value, "Not reported");
+
+    // An idle laptop, with its memory slowed down.
+    r.coreVolts = 0.608;
+    r.highestVolts = 1.024;
+    r.full = {17, 17, 17, 39, 2400};
+    r.memory = {10, 10, 10, 28, 1333};
+    EQUAL(voltageText(r), "0.608 V, up to 1.024 V");
+    std::vector<Field> f = timingFields(r);
+    EQUAL(f.size(), 3);
+    EQUAL(f[0].value, "17-17-17-39 at 2400 MT/s");
+    EQUAL(f[1].value, "17 clocks, 14.2 ns");
+    EQUAL(f[2].value, "10-10-10-28 at 1333 MT/s");
+    DriverReading unknownSpeed = r;
+    unknownSpeed.full.mts = 0;
+    EQUAL(timingFields(unknownSpeed)[0].value, "17-17-17-39");
+    EQUAL(timingFields(unknownSpeed)[1].value, "17 clocks");
+
+    // The report says why a value is missing, but only to someone who has the driver.
+    Machine m = Machine();
+    DriverReading locked = DriverReading();
+    locked.needsAdmin = true;
+    std::string with = makeReport(m, {}, 0, Sensed(), r, NULL);
+    std::string without = makeReport(m, {}, 0, Sensed(), DriverReading(), NULL);
+    CHECK(with.find("0.608 V") != std::string::npos && with.find("17-17-17-39") != std::string::npos);
+    CHECK(without.find("Core voltage") == std::string::npos && without.find("Timings") == std::string::npos);
+    CHECK(makeReport(m, {}, 0, Sensed(), locked, NULL).find("Core voltage      Needs administrator") !=
+          std::string::npos);
+
+    // This program does not carry the signed modules, so it can never be ready.
+    PawnIo driver(readCpuIdentity());
+    CHECK(!driver.ready() && !driver.read(readTopology()).ready);
+}
+
+static void testPinning() {
+    GROUP_AFFINITY before, during, after;
+    Topology t = readTopology();
+    GetThreadGroupAffinity(GetCurrentThread(), &before);
+    {
+        PinnedTo last(t.cores.back());
+        CHECK(last.ok());
+        GetThreadGroupAffinity(GetCurrentThread(), &during);
+    }
+    GetThreadGroupAffinity(GetCurrentThread(), &after);
+    CHECK((during.Mask & t.cores.back().mask) == during.Mask && !(during.Mask & (during.Mask - 1)));
+    CHECK(after.Mask == before.Mask && after.Group == before.Group);
 }
 
 static void testBenchWork() {
@@ -451,6 +609,13 @@ int main() {
     testSensorNames();
     testDriveHealth();
     testBattery();
+    testFrozenTemperature();
+    testControllers();
+    testTimings();
+    testVoltage();
+    testPackageTemperature();
+    testDriverValues();
+    testPinning();
     testThisMachine();
     testReportHasNoSerials();
     testReportHasNoDriveSerials();

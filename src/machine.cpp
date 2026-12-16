@@ -19,17 +19,20 @@ static bool hasFeature(const CpuIdentity& c, const char* name) {
 // When Windows runs on top of Hyper-V, the CPU hides VT-x from everything else.
 // Asking the hypervisor whether this is its root partition tells a host apart
 // from a guest.
-static std::string readVirtualization(const CpuIdentity& c) {
-    if (c.hypervisor) {
-        Regs r = cpuid(0x40000000);
-        char v[13] = {0};
-        memcpy(v, &r.ebx, 4);
-        memcpy(v + 4, &r.ecx, 4);
-        memcpy(v + 8, &r.edx, 4);
-        bool hyperV = strcmp(v, "Microsoft Hv") == 0;
-        if (hyperV && r.eax >= 0x40000003 && (cpuid(0x40000003).ebx & 1)) return "On, used by Hyper-V";
-        return "Running in a virtual machine";
-    }
+static bool insideVirtualMachine(const CpuIdentity& c) {
+    if (!c.hypervisor) return false;
+    Regs r = cpuid(0x40000000);
+    char v[13] = {0};
+    memcpy(v, &r.ebx, 4);
+    memcpy(v + 4, &r.ecx, 4);
+    memcpy(v + 8, &r.edx, 4);
+    bool hyperV = strcmp(v, "Microsoft Hv") == 0;
+    return !(hyperV && r.eax >= 0x40000003 && (cpuid(0x40000003).ebx & 1));
+}
+
+static std::string readVirtualization(const CpuIdentity& c, bool virtualMachine) {
+    if (virtualMachine) return "Running in a virtual machine";
+    if (c.hypervisor) return "On, used by Hyper-V";
     const char* name = hasFeature(c, "VT-x") ? "VT-x" : hasFeature(c, "AMD-V") ? "AMD-V" : "";
     if (!*name) return "Not supported";
     return IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED) ? format("%s, on", name)
@@ -61,7 +64,8 @@ Machine readMachine() {
     m.gpus = readGpus();
     m.drives = readDrives();
     m.batteries = readBatteries();
-    m.virtualization = readVirtualization(m.cpu);
+    m.virtualMachine = insideVirtualMachine(m.cpu);
+    m.virtualization = readVirtualization(m.cpu, m.virtualMachine);
     m.firmware = readFirmwareType();
     m.secureBoot = readSecureBoot();
     MEMORYSTATUSEX mem;
@@ -198,6 +202,31 @@ std::string degrees(double celsius) {
 
 std::string watts(double w) { return w > 0 ? format("%.1f W", w) : kSilent; }
 
+static const char* const kNeedsAdmin = "Needs administrator";
+
+std::string voltageText(const DriverReading& d) {
+    if (d.needsAdmin) return kNeedsAdmin;
+    if (d.coreVolts <= 0) return kSilent;
+    return format("%.3f V, up to %.3f V", d.coreVolts, d.highestVolts);
+}
+
+static std::string timingText(const Timings& t) {
+    if (!t.cl) return kSilent;
+    std::string s = format("%d-%d-%d-%d", t.cl, t.rcd, t.rp, t.ras);
+    return t.mts ? s + format(" at %d MT/s", t.mts) : s;
+}
+
+std::vector<Field> timingFields(const DriverReading& d) {
+    std::vector<Field> f;
+    add(f, "Timings", d.needsAdmin ? kNeedsAdmin : timingText(d.full));
+    if (d.needsAdmin || !d.full.cl) return f;
+    std::string latency = format("%d clocks", d.full.cl);
+    if (d.full.mts) latency += format(", %.1f ns", d.full.cl * 2000.0 / d.full.mts);  // two transfers per clock
+    add(f, "CAS latency", latency);
+    if (d.memory.cl) add(f, "Right now", timingText(d.memory));
+    return f;
+}
+
 static std::string grouped(unsigned long long n) {  // 12,345
     std::string s = format("%llu", n);
     for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, ",");
@@ -299,7 +328,7 @@ static void row(std::string& out, const std::string& label, const std::string& v
 }
 
 std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, double tscMHz,
-                       const Sensed& processor, const BenchResult* bench) {
+                       const Sensed& processor, const DriverReading& driver, const BenchResult* bench) {
     std::string out = "chipu " CHIPU_VERSION " report\r\n";
 
     section(out, "Processor");
@@ -319,6 +348,8 @@ std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, dou
     row(out, "TSC", format("%.1f MHz", tscMHz));
     row(out, "Temperature", degrees(processor.celsius));
     row(out, "Power", watts(processor.watts));
+    const bool driverRows = driver.ready || driver.needsAdmin;
+    if (driverRows) row(out, "Core voltage", voltageText(driver));
 
     section(out, "Board");
     row(out, "System", boardTitle(m));
@@ -329,6 +360,8 @@ std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, dou
     section(out, "Memory");
     row(out, "Installed", memoryTitle(m));
     row(out, "Usable", bytesText(m.usableRam));
+    if (driverRows)
+        for (const Field& f : timingFields(driver)) row(out, f.label, f.value);
     for (size_t i = 0; i < m.smbios.modules.size(); i++) {
         const MemoryModule& mod = m.smbios.modules[i];
         std::string label = format("Slot %d", int(i + 1));

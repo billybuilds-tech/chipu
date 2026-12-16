@@ -15,10 +15,10 @@ public:
     bool create(HINSTANCE instance);
 
 private:
-    enum Page { kCpu, kClocks, kBoard, kMemory, kStorage, kGraphics, kBattery, kBench, kPageCount };
+    enum Page { kCpu, kClocks, kBoard, kMemory, kStorage, kGraphics, kBattery, kBench, kMore, kPageCount };
     // Values below kPageCount select that page. A value on a page is copied with
     // kValue plus its index in values_.
-    enum Command { kCopy = 100, kSave, kRunBench, kGpu = 200, kDrive = 300, kBatteryAt = 400, kValue = 1000 };
+    enum Command { kCopy = 100, kSave, kRunBench, kGetDriver, kElevate, kGpu = 200, kDrive = 300, kBatteryAt = 400, kValue = 1000 };
     struct Hit {
         Box box;
         int command;
@@ -39,6 +39,7 @@ private:
     std::string report();
     void copyReport();
     void saveReport();
+    void restartElevated();
     bool copyText(const std::string& text);
     void say(const std::string& message);
 
@@ -52,11 +53,13 @@ private:
     void drawGraphics();
     void drawBattery();
     void drawBench();
+    void drawMore();
 
     // The band at the top of a page: title and subtitle on the left. Returns the
     // area for the drawing on the right.
     Box band(const std::string& title, const std::string& subtitle);
     void bandFacts(const std::vector<std::string>& facts);
+    void bandButton(const std::string& label, int command);
     // Buttons in the band, for a computer with more than one of a part.
     void selector(const char* name, size_t count, int chosen, int firstCommand);
     float sectionTitle(const std::string& s, float x, float y, float w);
