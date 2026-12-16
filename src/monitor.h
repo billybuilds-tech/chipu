@@ -1,0 +1,51 @@
+// Samples the live values once a second on a background thread.
+#pragma once
+#include <windows.h>
+
+#include <vector>
+
+#include "bench.h"
+#include "machine.h"
+
+struct Reading {
+    ULONGLONG at;  // milliseconds, from GetTickCount64
+    double mhz;
+};
+
+struct LiveData {
+    std::vector<double> coreMHz;
+    std::vector<Reading> history;  // fastest core over the last minute, newest last
+    double tscMHz;
+    std::vector<GpuLive> gpus;
+    unsigned long long freeRam;
+    bool benchRunning, benchDone;
+    double benchProgress;
+    BenchResult bench;
+};
+
+class Monitor {
+public:
+    static const int kHistoryMs = 60000;
+
+    Monitor(const Machine& machine, HWND window, UINT message);
+    ~Monitor();
+    LiveData snapshot();
+    void startBench();
+    void setPaused(bool paused);  // a minimized window has no use for samples
+
+private:
+    static DWORD WINAPI entry(void* self);
+    void run();
+    void sample();
+    void bench();
+    void notify() { PostMessageW(window_, message_, 0, 0); }
+
+    const Machine& machine_;
+    HWND window_;
+    UINT message_;
+    TscClock tsc_;
+    SRWLOCK lock_;
+    LiveData data_;
+    HANDLE wake_, thread_;
+    volatile long quit_, paused_, benchWanted_;
+};
