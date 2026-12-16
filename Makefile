@@ -4,7 +4,7 @@ WINDRES  = windres
 SHELL    = cmd.exe
 CXXFLAGS = -std=c++14 -O2 -Wall -Wextra -D_WIN32_WINNT=0x0601 -DUNICODE -D_UNICODE -Isrc
 LDFLAGS  = -static -s
-LIBS     = -ld2d1 -ldwrite -ldxgi -ldwmapi -lsetupapi -lcomdlg32 -lgdi32 -lole32 -luuid
+LIBS     = -ld2d1 -ldwrite -ldxgi -ldwmapi -lsetupapi -lpdh -lcomdlg32 -lgdi32 -lole32 -luuid
 
 SOURCES  = $(wildcard src/*.cpp)
 OBJECTS  = $(SOURCES:src/%.cpp=build/%.o)

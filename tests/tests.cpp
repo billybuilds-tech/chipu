@@ -4,6 +4,7 @@
 // processors and firmware this machine does not have. The last group runs on the
 // real hardware and compares two independent sources with each other.
 #include <windows.h>
+#include <winioctl.h>
 
 #include <cmath>
 #include <cstdio>
@@ -11,11 +12,14 @@
 #include <string>
 #include <vector>
 
+#include "battery.h"
 #include "bench.h"
 #include "clock.h"
 #include "identity.h"
 #include "machine.h"
+#include "sensors.h"
 #include "smbios.h"
+#include "storage.h"
 #include "text.h"
 #include "topology.h"
 
@@ -257,7 +261,98 @@ static void testBusEstimate() {
     CHECK(!e.fromMeasurement);
 }
 
+static void testSensorNames() {
+    CHECK(isProcessorZone("\\_TZ.CPUZ"));
+    CHECK(isProcessorZone("\\_SB.PCI0.LPCB.TCPU"));
+    CHECK(!isProcessorZone("\\_TZ.TZ00"));
+    CHECK(!isProcessorZone("\\_SB.CPUS.BATZ"));  // the path mentions it, the zone does not
+    CHECK(isPackageMeter("RAPL_Package0_PKG"));
+    CHECK(!isPackageMeter("RAPL_Package0_PP0"));
+    CHECK(!isPackageMeter("_Total"));
+    EQUAL(degrees(0), "Not reported");
+    EQUAL(watts(3.94), "3.9 W");
+}
+
+static void testDriveHealth() {
+    std::vector<uint8_t> log(512, 0);
+    auto put64 = [&](size_t at, uint64_t v) { memcpy(&log[at], &v, 8); };
+    log[1] = 314 & 0xFF, log[2] = 314 >> 8;  // kelvin
+    log[5] = 2;
+    put64(32, 9928734);
+    put64(48, 9976336);
+    put64(112, 1034);
+    put64(128, 809);
+    put64(144, 24);
+    DriveHealth h = DriveHealth();
+    CHECK(decodeNvmeLog(log.data(), log.size(), &h));
+    EQUAL(h.celsius, 41.0);
+    EQUAL(h.lifeUsed, 2);
+    EQUAL(h.hours, 809u);
+    EQUAL(h.starts, 1034u);
+    EQUAL(h.unsafeStops, 24u);
+    EQUAL(driveBytes(h.bytesWritten), "5.1 TB");
+    EQUAL(h.verdict, "Healthy");
+
+    log[0] = 4;  // the drive itself reports lost reliability
+    h = DriveHealth();
+    h.verdict = "Healthy";
+    CHECK(decodeNvmeLog(log.data(), log.size(), &h));
+    EQUAL(h.verdict, "Warning");
+
+    h = DriveHealth();
+    CHECK(!decodeNvmeLog(log.data(), 100, &h));
+    std::vector<uint8_t> empty(512, 0);
+    CHECK(!decodeNvmeLog(empty.data(), empty.size(), &h));
+    CHECK(!h.hasLog);
+
+    EQUAL(driveBytes(512110190592ull), "512 GB");
+    EQUAL(driveBytes(1000204886016ull), "1 TB");
+    EQUAL(driveBytes(999999999999ull), "1 TB");
+    EQUAL(driveBytes(62537072640ull), "63 GB");
+
+    Drive d = Drive();
+    d.bus = "USB";
+    EQUAL(d.kind(), "USB drive");
+    d.hardDisk = true;
+    EQUAL(d.kind(), "USB hard disk");
+    EQUAL(d.usedFraction(), 0.0);
+    d.volumes = {{"D:", "NTFS", 300, 100}, {"E:", "", 100, 100}};
+    EQUAL(d.usedFraction(), 0.5);
+}
+
+static void testBattery() {
+    Battery b = Battery();
+    EQUAL(b.health(), 0.0);
+    b.designedMWh = 50000;
+    b.fullMWh = 20000;
+    EQUAL(b.health(), 0.4);
+    b.fullMWh = 51000;  // a new one often holds a little more than it says
+    EQUAL(b.health(), 1.0);
+    EQUAL(chemistryName("LIon"), "Lithium ion");
+    EQUAL(chemistryName("LiP"), "Lithium polymer");
+    EQUAL(chemistryName("XYZ"), "XYZ");
+
+    BatteryLive live = BatteryLive();
+    EQUAL(batteryState(live), "Not reported");
+    live.known = live.discharging = true;
+    EQUAL(batteryState(live), "Discharging");
+    live.minutesLeft = 161;
+    EQUAL(batteryState(live), "Discharging, 2 h 41 min left");
+    live.discharging = false;
+    live.pluggedIn = true;
+    live.charge = 0.8;
+    EQUAL(batteryState(live), "On the charger, not charging");
+}
+
 static void testThisMachine() {
+    for (const Drive& d : readDrives()) {
+        uint64_t total = 0;
+        for (const Volume& v : d.volumes) total += v.total;
+        CHECK(total <= d.bytes);
+        CHECK(!d.model.empty());
+    }
+    for (const Battery& b : readBatteries()) CHECK(readBatteryLive(b).known);
+
     Topology t = readTopology();
     SYSTEM_INFO si;
     GetSystemInfo(&si);
@@ -289,7 +384,7 @@ static void testThisMachine() {
 // The report is meant to be shared, so no serial number may reach it.
 static void testReportHasNoSerials() {
     Machine m = readMachine();
-    std::string text = makeReport(m, {}, 0, NULL);
+    std::string text = makeReport(m, {}, 0, Sensed(), NULL);
     CHECK(text.find("Processor") != std::string::npos);
 
     UINT size = GetSystemFirmwareTable(0x52534D42, 0, NULL, 0);
@@ -318,6 +413,27 @@ static void testReportHasNoSerials() {
     }
 }
 
+// The same promise for drives. The serial number sits in the very block that
+// the model name is read from.
+static void testReportHasNoDriveSerials() {
+    Machine m = readMachine();
+    std::string text = makeReport(m, {}, 0, Sensed(), NULL);
+    CHECK(m.drives.empty() || text.find(m.drives[0].model) != std::string::npos);
+    for (const Drive& d : m.drives) {
+        std::wstring path = L"\\\\.\\PhysicalDrive" + std::to_wstring(d.number);
+        HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD query[3] = {0, 0, 0}, got = 0;
+        std::vector<char> raw(4097, 0);
+        BOOL ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, query, sizeof query, raw.data(), 4096, &got, NULL);
+        CloseHandle(h);
+        DWORD at;
+        memcpy(&at, &raw[24], sizeof at);  // SerialNumberOffset
+        if (!ok || !at || at >= got) continue;
+        std::string serial = trim(&raw[at]);
+        if (serial.size() >= 6) CHECK(text.find(serial) == std::string::npos);
+    }
+}
+
 static void testBenchWork() {
     CHECK(benchUnit(1) == benchUnit(1));
     CHECK(benchUnit(1) != benchUnit(2));
@@ -332,8 +448,12 @@ int main() {
     testBoard();
     testDamagedTables();
     testBusEstimate();
+    testSensorNames();
+    testDriveHealth();
+    testBattery();
     testThisMachine();
     testReportHasNoSerials();
+    testReportHasNoDriveSerials();
     testBenchWork();
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

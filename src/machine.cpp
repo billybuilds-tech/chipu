@@ -59,6 +59,8 @@ Machine readMachine() {
     m.smbios = readSmbios();
     m.pci = readPciDevices();
     m.gpus = readGpus();
+    m.drives = readDrives();
+    m.batteries = readBatteries();
     m.virtualization = readVirtualization(m.cpu);
     m.firmware = readFirmwareType();
     m.secureBoot = readSecureBoot();
@@ -188,6 +190,56 @@ std::vector<Field> gpuFields(const Machine& m, const Gpu& g, const GpuLive& live
     return f;
 }
 
+static const char* const kSilent = "Not reported";
+
+std::string degrees(double celsius) {
+    return celsius > 0 ? format("%.0f \xC2\xB0" "C", celsius) : kSilent;
+}
+
+std::string watts(double w) { return w > 0 ? format("%.1f W", w) : kSilent; }
+
+static std::string grouped(unsigned long long n) {  // 12,345
+    std::string s = format("%llu", n);
+    for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, ",");
+    return s;
+}
+
+std::vector<Field> driveFields(const Drive& d, const DriveHealth& h) {
+    std::vector<Field> f;
+    add(f, "Size", driveBytes(d.bytes));
+    add(f, "Type", d.kind());
+    add(f, "Firmware", d.firmware);
+    add(f, "Health", h.verdict.empty() ? kSilent : h.verdict);
+    std::string temperature = degrees(h.celsius);
+    if (h.celsius > 0 && h.warningCelsius > 0) temperature += ", warns at " + degrees(h.warningCelsius);
+    add(f, "Temperature", temperature);
+    if (!h.hasLog) return f;
+    add(f, "Life used", format("%d%%", h.lifeUsed));
+    add(f, "Written", driveBytes(h.bytesWritten));
+    add(f, "Read", driveBytes(h.bytesRead));
+    add(f, "Powered on", format("%s hours, %s starts", grouped(h.hours).c_str(), grouped(h.starts).c_str()));
+    add(f, "Unsafe stops", grouped(h.unsafeStops));
+    return f;
+}
+
+std::vector<Field> batteryFields(const Battery& b, const BatteryLive& live) {
+    std::vector<Field> f;
+    auto wattHours = [](double wh) { return wh > 0 ? format("%.1f Wh", wh) : std::string(kSilent); };
+    add(f, "State", batteryState(live));
+    std::string flow = "None";
+    if (live.charging || live.discharging)
+        flow = live.watts > 0 ? watts(live.watts) + (live.charging ? " in" : " out") : kSilent;
+    add(f, "Power", flow);
+    add(f, "Voltage", live.volts > 0 ? format("%.2f V", live.volts) : kSilent);
+    add(f, "Holds now", wattHours(live.remainingWh));
+    add(f, "Holds when full", wattHours(b.fullMWh / 1000.0));
+    add(f, "Made to hold", wattHours(b.designedMWh / 1000.0));
+    add(f, "Charge cycles", b.cycles ? grouped(b.cycles) : kSilent);
+    add(f, "Chemistry", b.chemistry);
+    add(f, "Maker", shortMaker(b.maker));
+    return f;
+}
+
 std::string shortMaker(const std::string& maker) {
     const char* known[][2] = {{"ASUSTeK", "ASUS"},     {"Micro-Star", "MSI"}, {"Gigabyte", "Gigabyte"},
                               {"Hewlett-Packard", "HP"}, {"LENOVO", "Lenovo"}, {"Dell", "Dell"},
@@ -247,7 +299,7 @@ static void row(std::string& out, const std::string& label, const std::string& v
 }
 
 std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, double tscMHz,
-                       const BenchResult* bench) {
+                       const Sensed& processor, const BenchResult* bench) {
     std::string out = "chipu " CHIPU_VERSION " report\r\n";
 
     section(out, "Processor");
@@ -261,10 +313,12 @@ std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, dou
         row(out, cacheLabel(c), format("%s, %s, %d-byte line", cacheSize(c).c_str(),
                                        cacheWays(c).c_str(), c.line));
 
-    section(out, "Clocks at the time of the report");
+    section(out, "Clocks, temperature and power at the time of the report");
     for (size_t i = 0; i < coreMHz.size(); i++)
         row(out, m.coreName(i), format("%.0f MHz", coreMHz[i]));
     row(out, "TSC", format("%.1f MHz", tscMHz));
+    row(out, "Temperature", degrees(processor.celsius));
+    row(out, "Power", watts(processor.watts));
 
     section(out, "Board");
     row(out, "System", boardTitle(m));
@@ -290,10 +344,25 @@ std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, dou
         row(out, label, join(p, ", "));
     }
 
+    for (const Drive& d : m.drives) {
+        section(out, "Drive");
+        row(out, "Name", d.model);
+        for (const Field& f : driveFields(d, readDriveHealth(d))) row(out, f.label, f.value);
+        for (const Volume& v : d.volumes)
+            row(out, "Volume " + v.name, format("%s free of %s, ", bytesText(v.free).c_str(),
+                                                bytesText(v.total).c_str()) + v.fileSystem);
+    }
+
     for (const Gpu& g : m.gpus) {
         section(out, "Graphics");
         row(out, "Name", withoutMarks(g.name));
         for (const Field& f : gpuFields(m, g, readGpuLive(g))) row(out, f.label, f.value);
+    }
+
+    for (const Battery& b : m.batteries) {
+        section(out, "Battery");
+        if (b.health() > 0) row(out, "Health", format("%.0f%% of the original capacity", b.health() * 100));
+        for (const Field& f : batteryFields(b, readBatteryLive(b))) row(out, f.label, f.value);
     }
 
     if (bench) {

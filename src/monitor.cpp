@@ -3,8 +3,8 @@
 #include <algorithm>
 
 Monitor::Monitor(const Machine& machine, HWND window, UINT message)
-    : machine_(machine), window_(window), message_(message), data_(), quit_(0), paused_(0),
-      benchWanted_(0) {
+    : machine_(machine), window_(window), message_(message), drivesReadAt_(0), data_(), quit_(0),
+      paused_(0), benchWanted_(0) {
     InitializeSRWLock(&lock_);
     wake_ = CreateEventW(NULL, FALSE, FALSE, NULL);
     thread_ = CreateThread(NULL, 0, entry, this, 0, NULL);
@@ -40,8 +40,7 @@ void Monitor::startBench() {
 }
 
 void Monitor::setPaused(bool paused) {
-    InterlockedExchange(&paused_, paused);
-    if (!paused) SetEvent(wake_);
+    if (InterlockedExchange(&paused_, paused) && !paused) SetEvent(wake_);
 }
 
 DWORD WINAPI Monitor::entry(void* self) {
@@ -67,6 +66,21 @@ void Monitor::sample() {
     MEMORYSTATUSEX mem;
     mem.dwLength = sizeof mem;
     GlobalMemoryStatusEx(&mem);
+    Sensed processor = sensors_.read();
+    std::vector<BatteryLive> batteries;
+    for (const Battery& b : machine_.batteries) batteries.push_back(readBatteryLive(b));
+
+    // Drives warm up slowly. A hard disk is asked only once, because asking may
+    // keep it from spinning down.
+    ULONGLONG now = GetTickCount64();
+    const bool first = !drivesReadAt_;
+    std::vector<DriveHealth> drives = data_.drives;  // only this thread writes it
+    if (first || now - drivesReadAt_ > 10000) {
+        drives.resize(machine_.drives.size());
+        for (size_t i = 0; i < drives.size(); i++)
+            if (first || !machine_.drives[i].hardDisk) drives[i] = readDriveHealth(machine_.drives[i]);
+        drivesReadAt_ = now;
+    }
 
     AcquireSRWLockExclusive(&lock_);
     data_.tscMHz = tsc;
@@ -76,11 +90,15 @@ void Monitor::sample() {
         data_.lowest[i] = std::min(data_.lowest[i], clocks[i]);
         data_.highest[i] = std::max(data_.highest[i], clocks[i]);
     }
+    data_.processor = processor;
     data_.gpus = gpus;
+    data_.drives = drives;
+    data_.batteries = batteries;
     data_.freeRam = mem.ullAvailPhys;
     std::vector<Reading>& h = data_.history;
-    ULONGLONG now = GetTickCount64();
-    if (!clocks.empty()) h.push_back(Reading{now, *std::max_element(clocks.begin(), clocks.end())});
+    if (!clocks.empty())
+        h.push_back(Reading{now, *std::max_element(clocks.begin(), clocks.end()), processor.celsius,
+                            processor.watts});
     while (!h.empty() && now - h[0].at > (ULONGLONG)kHistoryMs) h.erase(h.begin());
     ReleaseSRWLockExclusive(&lock_);
     notify();

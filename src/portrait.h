@@ -4,8 +4,10 @@
 #pragma once
 #include <vector>
 
+#include "battery.h"
 #include "machine.h"
 #include "painter.h"
+#include "storage.h"
 
 // Colours of the board the parts sit on. They are the same in light and dark
 // mode, like a real board.
@@ -26,3 +28,7 @@ void drawProcessor(Painter& p, const Box& area, const Machine& m, const DieView&
 void drawMemoryModules(Painter& p, const Box& area, const std::vector<MemoryModule>& modules);
 void drawBoardMap(Painter& p, const Box& area, const Machine& m);
 void drawGraphicsChip(Painter& p, const Box& area, const Gpu& gpu);
+// The memory cells of an SSD, or the tracks of a hard disk, light up as it fills.
+void drawDrive(Painter& p, const Box& area, const Drive& drive);
+// As wide as the battery was when new. The part it has lost stays an outline.
+void drawBattery(Painter& p, const Box& area, const Battery& battery, const BatteryLive& live);

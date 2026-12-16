@@ -4,19 +4,25 @@
 
 #include <vector>
 
+#include "battery.h"
 #include "bench.h"
 #include "machine.h"
+#include "sensors.h"
+#include "storage.h"
 
 struct Reading {
     ULONGLONG at;  // milliseconds, from GetTickCount64
-    double mhz;
+    double mhz, celsius, watts;  // the last two are 0 when not reported
 };
 
 struct LiveData {
     std::vector<double> coreMHz, lowest, highest;  // per core; the last two since startup
-    std::vector<Reading> history;  // fastest core over the last minute, newest last
+    std::vector<Reading> history;  // over the last minute, newest last; the clock is the fastest core
     double tscMHz;
+    Sensed processor;
     std::vector<GpuLive> gpus;
+    std::vector<DriveHealth> drives;     // in the order of Machine::drives
+    std::vector<BatteryLive> batteries;  // in the order of Machine::batteries
     unsigned long long freeRam;
     bool benchRunning;
     double benchProgress;
@@ -45,6 +51,8 @@ private:
     HWND window_;
     UINT message_;
     TscClock tsc_;
+    Sensors sensors_;
+    ULONGLONG drivesReadAt_;
     SRWLOCK lock_;
     LiveData data_;
     HANDLE wake_, thread_;

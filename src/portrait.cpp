@@ -280,3 +280,99 @@ void drawGraphicsChip(Painter& p, const Box& area, const Gpu& gpu) {
         }
     }
 }
+
+// Flash chips with a grid of cells each, filled from the left.
+static void drawFlash(Painter& p, const Box& area, int columns, int rows, double used) {
+    const BoardColors& c = boardColors();
+    const int across = 6, down = 7, total = columns * rows * across * down;
+    const int lit = used > 0 ? std::max(1, int(used * total + 0.5)) : 0;
+    const float gap = 8, w = (area.w - gap * (columns - 1)) / columns, h = (area.h - gap * (rows - 1)) / rows;
+    for (int chip = 0; chip < columns * rows; chip++) {
+        Box b = {area.x + (chip % columns) * (w + gap), area.y + (chip / columns) * (h + gap), w, h};
+        p.fill(b, c.die, 2);
+        const float cw = (w - 8 + 2) / across, ch = (h - 8 + 2) / down;
+        for (int i = 0; i < across * down; i++) {
+            // Column by column, so a half full drive looks like a level.
+            Box cell = {b.x + 4 + (i / down) * cw, b.y + 4 + (down - 1 - i % down) * ch, cw - 2, ch - 2};
+            p.fill(cell, chip * across * down + i < lit ? c.lit : c.off);
+        }
+    }
+}
+
+void drawDrive(Painter& p, const Box& area, const Drive& drive) {
+    const BoardColors& c = boardColors();
+    const double used = drive.usedFraction();
+    const std::string label = drive.volumes.empty() ? "No volumes" : format("%.0f%% full", used * 100);
+
+    if (drive.ssd && (drive.bus == "NVMe" || drive.bus == "RAID")) {  // an M.2 stick
+        Box b = flushRight(area, std::min(area.w, 344.f), 88);
+        b.y -= 8;
+        p.fill(b, c.package, 4);
+        p.outline(b, c.edge, 4);
+        for (float y = b.y + 9; y < b.bottom() - 10; y += 5)
+            if (std::fabs(y + 1.5f - (b.bottom() - 25)) > 5) p.fill({b.x + 1, y, 8, 3}, c.gold);
+        p.fill({b.x - 1, b.bottom() - 28, 11, 6}, c.mask);
+        p.clip({b.x, b.y, b.w + 1, b.h});
+        p.dot(b.right() + 1, b.y + b.h / 2, 9, c.mask, c.gold);  // half a screw hole
+        p.unclip();
+        Box controller = {b.x + 20, b.y + 18, 52, 52};
+        p.fill(controller, c.die, 2);
+        p.text(drive.bus, controller, kSilk, c.silk, kCenter);
+        drawFlash(p, {b.x + 84, b.y + 14, b.w - 84 - 20, 60}, 4, 1, used);
+        p.text(label, {b.x, b.bottom() + 6, b.w, 18}, kSilk, c.silkMuted, kRight);
+        return;
+    }
+    if (!drive.hardDisk) {
+        Box b = flushRight(area, 232, 148);
+        b.y -= 8;
+        p.fill(b, c.package, 5);
+        p.outline(b, c.edge, 5);
+        for (float y = b.y + 34; y < b.bottom() - 36; y += 6) p.fill({b.x + 1, y, 7, 4}, c.gold);
+        drawFlash(p, {b.x + 24, b.y + 14, b.w - 38, b.h - 28}, 3, 2, used);
+        p.text(label, {b.x, b.bottom() + 6, b.w, 18}, kSilk, c.silkMuted, kRight);
+        return;
+    }
+    // A hard disk fills from the outer edge inwards.
+    Box b = flushRight(area, 244, 160);
+    b.y -= 8;
+    p.fill(b, c.package, 5);
+    p.outline(b, c.edge, 5);
+    const float x = b.x + 88, y = b.y + 80, outer = 70, inner = 22;
+    const float reached = std::sqrt(outer * outer - float(used) * (outer * outer - inner * inner));
+    p.dot(x, y, outer, used > 0 ? c.lit : c.off, c.die);
+    if (used > 0) p.dot(x, y, reached, c.off, c.off);
+    p.dot(x, y, inner, c.package, c.die);
+    p.dot(x, y, 5, c.gold, c.gold);
+    const float px = b.right() - 34, py = b.bottom() - 32;
+    p.polygon({at(px - 9, py - 7), at(px + 7, py + 9), at(x + 34, y + 12)}, c.silkMuted);
+    p.dot(px, py, 11, c.die, c.gold);
+    p.text(label, {b.x, b.bottom() + 6, b.w, 18}, kSilk, c.silkMuted, kRight);
+}
+
+void drawBattery(Painter& p, const Box& area, const Battery& battery, const BatteryLive& live) {
+    const BoardColors& c = boardColors();
+    Box b = flushRight(area, std::min(area.w, 344.f), 104);
+    b.y -= 10;
+    for (int i = 0; i < 4; i++) p.fill({b.right() - 8, b.y + 26 + i * 14.f, 8, 8}, c.gold);
+    b.w -= 8;
+    p.fill(b, c.package, 5);
+    p.outline(b, c.edge, 5);
+    Box in = {b.x + 12, b.y + 12, b.w - 24, b.h - 24};
+    p.fill(in, c.die, 2);
+
+    const int cells = 20;
+    const double health = battery.health() > 0 ? battery.health() : 1;
+    const int kept = std::max(1, int(health * cells + 0.5));
+    const float gap = 3, w = (in.w - 8 + gap) / cells;
+    for (int i = 0; i < cells; i++) {
+        Box cell = {in.x + 4 + i * w, in.y + 4, w - gap, in.h - 8};
+        if (i < kept)
+            p.fill(cell, mix(c.off, c.lit, live.charge * kept - i), 1.5f);
+        else
+            p.outline({cell.x + 0.5f, cell.y + 0.5f, cell.w - 1, cell.h - 1}, c.off, 1.5f);
+    }
+    if (battery.health() <= 0) return;
+    Box label = {b.x, b.bottom() + 6, b.w, 18};
+    p.text(format("Holds %.1f Wh", battery.fullMWh / 1000.0), label, kSilk, c.silk);
+    p.text(format("Made for %.1f Wh", battery.designedMWh / 1000.0), label, kSilk, c.silkMuted, kRight);
+}

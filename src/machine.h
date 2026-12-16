@@ -3,14 +3,17 @@
 #include <string>
 #include <vector>
 
+#include "battery.h"
 #include "bench.h"
 #include "clock.h"
 #include "devices.h"
 #include "identity.h"
+#include "sensors.h"
 #include "smbios.h"
+#include "storage.h"
 #include "topology.h"
 
-#define CHIPU_VERSION "0.1.1"
+#define CHIPU_VERSION "0.2.0"
 
 struct Machine {
     CpuIdentity cpu;
@@ -18,6 +21,8 @@ struct Machine {
     Smbios smbios;
     std::vector<PciDevice> pci;
     std::vector<Gpu> gpus;
+    std::vector<Drive> drives;
+    std::vector<Battery> batteries;
     std::string virtualization, firmware, secureBoot;
     unsigned long long usableRam;
 
@@ -40,6 +45,10 @@ Machine readMachine();
 std::vector<Field> processorFields(const Machine& m);
 std::vector<Field> boardFields(const Machine& m);
 std::vector<Field> gpuFields(const Machine& m, const Gpu& g, const GpuLive& live);
+std::vector<Field> driveFields(const Drive& d, const DriveHealth& h);
+std::vector<Field> batteryFields(const Battery& b, const BatteryLive& live);
+std::string degrees(double celsius);  // "56 °C", or "Not reported" for 0
+std::string watts(double w);          // "3.9 W", or "Not reported" for 0
 std::string shortMaker(const std::string& maker);  // "ASUSTeK COMPUTER INC." -> "ASUS"
 std::string boardTitle(const Machine& m);
 std::string memoryTitle(const Machine& m);
@@ -48,4 +57,4 @@ std::string moduleSpeed(const MemoryModule& mod);
 std::string withoutMarks(std::string s);  // drops (R) and (TM)
 
 std::string makeReport(const Machine& m, const std::vector<double>& coreMHz, double tscMHz,
-                       const BenchResult* bench);
+                       const Sensed& processor, const BenchResult* bench);

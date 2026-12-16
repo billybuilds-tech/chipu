@@ -14,7 +14,8 @@ static int writeReport(const wchar_t* path) {
     double tsc = clock.mhz();
     std::vector<double> cores;
     for (const Core& c : m.topology.cores) cores.push_back(measureCore(c, tsc));
-    std::string text = makeReport(m, cores, tsc, NULL);
+    Sensors sensors;
+    std::string text = makeReport(m, cores, tsc, sensors.read(), NULL);
 
     HANDLE out;
     if (path) {

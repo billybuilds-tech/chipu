@@ -36,7 +36,8 @@ struct PageInfo {
     wchar_t glyph;
 };
 const PageInfo kPages[] = {{"Processor", 0xE950}, {"Clocks", 0xE9D9},   {"Board", 0xF246},
-                           {"Memory", 0xE964},    {"Graphics", 0xF211}, {"Benchmark", 0xEC4A}};
+                           {"Memory", 0xE964},    {"Storage", 0xEDA2},  {"Graphics", 0xF211},
+                           {"Battery", 0xE83F},   {"Benchmark", 0xEC4A}};
 
 float windowDpi(HWND w) {
     typedef UINT(WINAPI * Fn)(HWND);
@@ -79,8 +80,15 @@ double fastest(const std::vector<double>& v) {
 }  // namespace
 
 Window::Window(const Machine& machine)
-    : machine_(machine), hwnd_(NULL), dpi_(96), live_(), movedAt_(0), page_(kCpu), gpu_(0),
-      hover_(-1), focus_(-1), mouseInside_(false), mouseX_(0), mouseY_(0) {}
+    : machine_(machine), hwnd_(NULL), dpi_(96), live_(), movedAt_(0), page_(kCpu), gpu_(0), drive_(0),
+      battery_(0),
+      hover_(-1), focus_(-1), mouseInside_(false), mouseX_(0), mouseY_(0) {
+    for (int i = 0; i < kPageCount; i++) {
+        if (i == kStorage && machine.drives.empty()) continue;
+        if (i == kBattery && machine.batteries.empty()) continue;
+        pages_.push_back(i);
+    }
+}
 
 bool Window::create(HINSTANCE instance) {
     WNDCLASSEXW c;
@@ -256,19 +264,24 @@ void Window::moveMouse(float x, float y) {
 }
 
 void Window::showPage(int page) {
-    page_ = (page + kPageCount) % kPageCount;
+    page_ = page;
     hover_ = -1;
     InvalidateRect(hwnd_, NULL, FALSE);
+}
+
+void Window::turnPage(int by) {
+    int n = (int)pages_.size(), at = int(std::find(pages_.begin(), pages_.end(), page_) - pages_.begin());
+    showPage(pages_[(at + by + n) % n]);
 }
 
 bool Window::key(WPARAM code) {
     bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
     if (ctrl && code == 'C') return run(kCopy), true;
     if (ctrl && code == 'S') return run(kSave), true;
-    if (ctrl && code == VK_TAB) return showPage(page_ + (shift ? -1 : 1)), true;
-    if (code >= '1' && code < '1' + kPageCount) return showPage(int(code - '1')), true;
-    if (code == VK_DOWN) return showPage(page_ + 1), true;
-    if (code == VK_UP) return showPage(page_ - 1), true;
+    if (ctrl && code == VK_TAB) return turnPage(shift ? -1 : 1), true;
+    if (code >= '1' && code < '1' + pages_.size()) return showPage(pages_[code - '1']), true;
+    if (code == VK_DOWN) return turnPage(1), true;
+    if (code == VK_UP) return turnPage(-1), true;
     if (code == VK_TAB) {
         // Values are left to the mouse. The report covers them for the keyboard.
         std::vector<int> stops;
@@ -302,6 +315,10 @@ void Window::run(int command) {
     } else if (command >= kValue) {
         size_t i = command - kValue;
         if (i < values_.size() && copyText(values_[i])) say("Copied: " + values_[i]);
+    } else if (command >= kBatteryAt) {
+        battery_ = command - kBatteryAt;
+    } else if (command >= kDrive) {
+        drive_ = command - kDrive;
     } else if (command >= kGpu) {
         gpu_ = command - kGpu;
     }
@@ -309,7 +326,7 @@ void Window::run(int command) {
 }
 
 std::string Window::report() {
-    return makeReport(machine_, live_.coreMHz, live_.tscMHz,
+    return makeReport(machine_, live_.coreMHz, live_.tscMHz, live_.processor,
                       live_.runs.empty() ? NULL : &live_.runs.back());
 }
 
@@ -375,7 +392,9 @@ void Window::paint() {
         case kClocks: drawClocks(); break;
         case kBoard: drawBoard(); break;
         case kMemory: drawMemory(); break;
+        case kStorage: drawStorage(); break;
         case kGraphics: drawGraphics(); break;
+        case kBattery: drawBattery(); break;
         case kBench: drawBench(); break;
     }
     drawMessage();
@@ -398,8 +417,10 @@ void Window::railItem(const std::string& label, wchar_t glyph, float y, int comm
 
 void Window::drawRail() {
     paint_.fill({0, 0, kRail, kHeight}, theme_.rail);
-    for (int i = 0; i < kPageCount; i++)
-        railItem(kPages[i].name, kPages[i].glyph, 8 + i * 40.f, i, i == page_);
+    for (size_t i = 0; i < pages_.size(); i++) {
+        const PageInfo& p = kPages[pages_[i]];
+        railItem(p.name, p.glyph, 8 + i * 40.f, pages_[i], pages_[i] == page_);
+    }
     float y = kHeight - 122;
     paint_.hairline(16, y + 0.5f, kRail - 16, y + 0.5f, theme_.line);
     railItem("Copy report", 0xE8C8, y + 8, kCopy, false);
@@ -510,15 +531,18 @@ void Window::drawCpu() {
     const float right = kX + kColumn + kColumnGap;
     const double core = fastest(live_.coreMHz);
     BusEstimate bus = estimateBus(core);
-    float left = sectionTitle("Clocks, fastest core", kX, y, kColumn);
+    const bool sampled = live_.tscMHz > 0;
+    float left = sectionTitle("Right now", kX, y, kColumn);
     Field clocks[] = {
-        {"Core speed", mhz(core)},
+        {"Fastest core", mhz(core)},
         {"Multiplier",
          core > 0 ? format("x %.*f", bus.fromMeasurement ? 0 : 1, bus.multiplier) : "..."},
         {"Bus speed", core <= 0             ? "..."
                       : bus.fromMeasurement ? format("%.2f MHz", bus.busMHz)
                                             : "100 MHz (nominal)"},
-        {"TSC", live_.tscMHz > 0 ? format("%.2f MHz", live_.tscMHz) : "..."},
+        {"Temperature", sampled ? degrees(live_.processor.celsius) : "..."},
+        {"Power", sampled ? watts(live_.processor.watts) : "..."},
+        {"TSC", sampled ? format("%.2f MHz", live_.tscMHz) : "..."},
     };
     for (const Field& f : clocks) {
         if (left + kRow > kHeight) break;
@@ -546,9 +570,15 @@ void Window::drawClocks() {
     const double core = fastest(live_.coreMHz);
     BusEstimate bus = estimateBus(core);
     Box area = band(mhz(core), "Fastest core right now");
-    if (core > 0 && bus.fromMeasurement)
-        bandFacts({format("x%.0f", bus.multiplier), format("%.2f MHz bus", bus.busMHz)});
-    clockHistory({area.x, 18, area.w, kBand - 36});
+    const Sensed& sensed = live_.processor;
+    const bool multiplier = core > 0 && bus.fromMeasurement;
+    bandFacts({multiplier ? format("x%.0f", bus.multiplier) : "",
+               multiplier ? format("%.2f MHz bus", bus.busMHz) : "",
+               sensed.celsius > 0 ? degrees(sensed.celsius) : "", sensed.watts > 0 ? watts(sensed.watts) : ""});
+    const BoardColors& c = boardColors();
+    const double step = clockScale() > 3000 ? 1000 : 500;
+    history({area.x, 18, area.w, kBand - 36}, &Reading::mhz, std::ceil(clockScale() / step) * step, step, mhz,
+            ChartLook{c.die, c.off, c.silkMuted, c.lit, c.silk, c.onLit});
 
     const int total = (int)machine_.topology.cores.size();
     const double top = clockScale();
@@ -570,13 +600,42 @@ void Window::drawClocks() {
                                 k ? theme_.muted : theme_.ink, kRight);
             paint_.hairline(kX, y + kRow + 0.5f, kX + kInner, y + kRow + 0.5f, theme_.line);
         }
-        if (total <= 8) {
+        double hottest = 0, most = 0;
+        for (const Reading& r : live_.history) {
+            hottest = std::max(hottest, r.celsius);
+            most = std::max(most, r.watts);
+        }
+        const bool charts = hottest > 0 || most > 0;
+        if (total <= (charts ? 4 : 8)) {
             int claimed = machine_.smbios.cpuMaxMHz;
             std::vector<Field> f;
             f.push_back(Field{"TSC", live_.tscMHz > 0 ? format("%.2f MHz", live_.tscMHz) : "..."});
             if (claimed >= 1000 && claimed <= 7000)
                 f.push_back(Field{"Maximum", format("%d MHz, from the BIOS", claimed)});
-            fieldGrid(f, y + 20);
+            y = fieldGrid(f, y + 20);
+        }
+        y += 18;
+        // Temperature and power get the space that is left, if the computer
+        // reports them and has few enough cores.
+        const float height = std::min(kBottom - y - 34, 172.f);
+        if (!charts || height < 90) return;
+        const ChartLook look = {theme_.surface, theme_.line, theme_.muted, theme_.accent, theme_.ink,
+                                theme_.surface};
+        float x = kX;
+        if (hottest > 0) {
+            sectionTitle("Temperature", x, y, kColumn);
+            paint_.text(degrees(sensed.celsius), {x, y, kColumn, 24}, kStrong, theme_.ink, kRight);
+            history({x - 16, y + 34, kColumn + 32, height}, &Reading::celsius, hottest > 100 ? 125 : 100, 25,
+                    degrees, look);
+            x += kColumn + kColumnGap;
+        }
+        if (most > 0) {
+            double grid = 1;
+            for (double g : {2., 5., 10., 25., 50., 100., 250.})
+                if (most > 4 * grid) grid = g;
+            sectionTitle("Power", x, y, kColumn);
+            paint_.text(watts(sensed.watts), {x, y, kColumn, 24}, kStrong, theme_.ink, kRight);
+            history({x - 16, y + 34, kColumn + 32, height}, &Reading::watts, 4 * grid, grid, watts, look);
         }
         return;
     }
@@ -601,60 +660,61 @@ void Window::drawClocks() {
                     {kX, kBottom - 18, kInner, 20}, kSmall, theme_.muted);
 }
 
-void Window::clockHistory(const Box& area) {
-    const BoardColors& c = boardColors();
+void Window::history(const Box& area, double Reading::*value, double top, double step,
+                     std::string (*label)(double), const ChartLook& look) {
     const std::vector<Reading>& h = live_.history;
-    const double step = clockScale() > 3000 ? 1000 : 500;
-    const double top = std::ceil(clockScale() / step) * step;
-
     Box plot = {area.x + 50, area.y + 14, area.w - 66, area.h - 40};
-    paint_.fill(area, c.die, 5);
-    for (double v = 0; v <= top + 1; v += step) {
+    paint_.fill(area, look.ground, 5);
+    for (double v = 0; v <= top + step / 100; v += step) {
         float y = std::floor(float(plot.bottom() - plot.h * v / top)) + 0.5f;
-        paint_.hairline(plot.x, y, plot.right(), y, c.off);
-        std::string label = format("%d", int(v));
-        if (v >= 1000) label.insert(1, ",");
-        paint_.text(label, {area.x + 4, y - 9, 38, 18}, kSilk, c.silkMuted, kRight);
+        paint_.hairline(plot.x, y, plot.right(), y, look.grid);
+        std::string mark = format("%d", int(v));
+        if (v >= 1000) mark.insert(1, ",");
+        paint_.text(mark, {area.x + 4, y - 9, 38, 18}, kSilk, look.text, kRight);
     }
     Box axis = {plot.x, plot.bottom() + 3, plot.w, 18};
-    paint_.text("60 s ago", axis, kSilk, c.silkMuted);
-    paint_.text("now", axis, kSilk, c.silkMuted, kRight);
+    paint_.text("60 s ago", axis, kSilk, look.text);
+    paint_.text("now", axis, kSilk, look.text, kRight);
     if (h.empty()) return;
 
     // Nothing is sampled while the benchmark runs or the window is minimized, so
     // the line breaks there instead of bridging the gap.
     const ULONGLONG now = h.back().at;
     std::vector<D2D1_POINT_2F> p, stretch;
-    for (size_t i = 0; i < h.size(); i++) {
-        if (i && h[i].at - h[i - 1].at > 3000) {
-            paint_.trace(stretch, c.lit, 2);
+    std::vector<const Reading*> shown;
+    for (const Reading& r : h) {
+        if (r.*value <= 0) continue;
+        if (!shown.empty() && r.at - shown.back()->at > 3000) {
+            paint_.trace(stretch, look.line, 2);
             stretch.clear();
         }
         D2D1_POINT_2F q;
-        q.x = plot.right() - float(now - h[i].at) / Monitor::kHistoryMs * plot.w;
-        q.y = float(plot.bottom() - plot.h * h[i].mhz / top);
+        q.x = plot.right() - float(now - r.at) / Monitor::kHistoryMs * plot.w;
+        q.y = float(plot.bottom() - plot.h * std::min(1.0, r.*value / top));
         p.push_back(q);
         stretch.push_back(q);
+        shown.push_back(&r);
     }
-    paint_.trace(stretch, c.lit, 2);
+    if (p.empty()) return;
+    paint_.trace(stretch, look.line, 2);
 
     bool reading = mouseInside_ && plot.contains(mouseX_, mouseY_) && mouseX_ >= p[0].x - 6;
     if (!reading) {
-        paint_.dot(p.back().x, p.back().y, 4, c.lit, c.die);
+        paint_.dot(p.back().x, p.back().y, 4, look.line, look.ground);
         return;
     }
     size_t at = 0;
     for (size_t i = 1; i < p.size(); i++)
         if (std::fabs(p[i].x - mouseX_) < std::fabs(p[at].x - mouseX_)) at = i;
-    paint_.hairline(p[at].x, plot.y, p[at].x, plot.bottom(), c.silkMuted);
-    paint_.dot(p[at].x, p[at].y, 4, c.lit, c.die);
-    int ago = int((now - h[at].at + 500) / 1000);
-    std::string label = mhz(h[at].mhz) + (ago ? format(", %d s ago", ago) : ", now");
-    float w = paint_.width(label, kSmall) + 17;
+    paint_.hairline(p[at].x, plot.y, p[at].x, plot.bottom(), look.text);
+    paint_.dot(p[at].x, p[at].y, 4, look.line, look.ground);
+    int ago = int((now - shown[at]->at + 500) / 1000);
+    std::string text = label(shown[at]->*value) + (ago ? format(", %d s ago", ago) : ", now");
+    float w = paint_.width(text, kSmall) + 17;
     float x = p[at].x + 10 + w > plot.right() ? p[at].x - 10 - w : p[at].x + 10;
     Box tip = {x, plot.y + 4, w, 24};
-    paint_.fill(tip, c.silk, 4);
-    paint_.text(label, tip, kSmall, c.onLit, kCenter);
+    paint_.fill(tip, look.tip, 4);
+    paint_.text(text, tip, kSmall, look.tipText, kCenter);
 }
 
 void Window::drawBoard() {
@@ -754,23 +814,90 @@ void Window::drawGraphics() {
     } else {
         drawGraphicsChip(paint_, area, g);
     }
-    if (gpus.size() > 1) {
-        const BoardColors& c = boardColors();
-        for (int i = 0; i < (int)gpus.size() && i < 4; i++) {
-            Box b = {kX + i * 70.f, kBand - 48, 64, 28};
-            bool on = i == gpu_;
-            if (on || hover_ == kGpu + i) paint_.fill(b, on ? c.silk : c.package, 4);
-            if (!on) paint_.outline(b, c.edge, 4);
-            paint_.text(format("GPU %d", i + 1), b, kSilk, on ? c.onLit : c.silk, kCenter);
-            hits_.push_back(Hit{b, kGpu + i});
-        }
-    }
+    if (gpus.size() > 1) selector("GPU", gpus.size(), gpu_, kGpu);
     GpuLive live = gpu_ < (int)live_.gpus.size() ? live_.gpus[gpu_] : GpuLive();
     float y = kBodyTop - 6;
     for (const Field& f : gpuFields(machine_, g, live)) {
         fieldRow(f, kX, y, kInner, 152);
         y += kRow;
     }
+}
+
+void Window::selector(const char* name, size_t count, int chosen, int firstCommand) {
+    const BoardColors& c = boardColors();
+    const float w = paint_.width(format("%s 1", name), kSilk) + 26;
+    for (int i = 0; i < (int)count; i++) {
+        Box b = {kX + i * (w + 6), kBand - 48, w, 28};
+        if (b.right() > kX + kBandText) break;
+        bool on = i == chosen;
+        if (on || hover_ == firstCommand + i) paint_.fill(b, on ? c.silk : c.package, 4);
+        if (!on) paint_.outline(b, c.edge, 4);
+        paint_.text(format("%s %d", name, i + 1), b, kSilk, on ? c.onLit : c.silk, kCenter);
+        hits_.push_back(Hit{b, firstCommand + i});
+    }
+}
+
+void Window::drawStorage() {
+    const Drive& d = machine_.drives[drive_];
+    DriveHealth h = drive_ < (int)live_.drives.size() ? live_.drives[drive_] : DriveHealth();
+    Box area = band(d.model, d.kind() + ", " + driveBytes(d.bytes));
+    if (machine_.drives.size() > 1)
+        selector("Drive", machine_.drives.size(), drive_, kDrive);
+    else
+        bandFacts({h.verdict, h.celsius > 0 ? degrees(h.celsius) : ""});
+    drawDrive(paint_, area, d);
+
+    float y = fieldGrid(driveFields(d, h), kBodyTop - 6) + 18;
+    if (d.volumes.empty()) return;
+    tableHead({"Volume", "Free", "Size"}, {300, kInner - 100, kInner}, y);
+    y += 28;
+    for (const Volume& v : d.volumes) {
+        if (y + kRow > kHeight) break;
+        paint_.text(v.name, {kX, y, 32, kRow}, kBody, theme_.ink);
+        paint_.text(v.fileSystem, {kX + 36, y, 70, kRow}, kBody, theme_.muted);
+        Box track = {kX + 112, y + 10, kInner - 112 - 200, 8};
+        paint_.fill(track, theme_.track);
+        if (v.total) {
+            paint_.bar(track, 1 - double(v.free) / v.total, theme_.accent);
+            paint_.text(bytesText(v.free), {kX, y, kInner - 100, kRow}, kBody, theme_.ink, kRight);
+            paint_.text(bytesText(v.total), {kX, y, kInner, kRow}, kBody, theme_.muted, kRight);
+        } else {
+            paint_.text("Locked or not formatted", {kX, y, kInner, kRow}, kBody, theme_.muted, kRight);
+        }
+        paint_.hairline(kX, y + kRow + 0.5f, kX + kInner, y + kRow + 0.5f, theme_.line);
+        y += kRow;
+    }
+}
+
+void Window::drawBattery() {
+    const Battery& b = machine_.batteries[battery_];
+    BatteryLive live = battery_ < (int)live_.batteries.size() ? live_.batteries[battery_] : BatteryLive();
+    Box area = band(live.known ? format("%.0f%%", live.charge * 100) : "...", batteryState(live));
+    if (machine_.batteries.size() > 1)
+        selector("Battery", machine_.batteries.size(), battery_, kBatteryAt);
+    else
+        bandFacts({b.chemistry, b.cycles ? format("%u cycles", b.cycles) : ""});
+    ::drawBattery(paint_, area, b, live);
+
+    float y = kBodyTop;
+    struct {
+        const char* label;
+        double value;
+    } rows[] = {{"Charge", live.charge}, {"Health", b.health()}};
+    for (const auto& row : rows) {
+        if (row.value <= 0) continue;
+        paint_.text(row.label, {kX, y, 104, 30}, kBody, theme_.muted);
+        Box track = {kX + 112, y + 8, kInner - 112 - 72, 14};
+        paint_.fill(track, theme_.track);
+        paint_.bar(track, row.value, theme_.accent);
+        paint_.text(format("%.0f%%", row.value * 100), {kX, y, kInner, 30}, kReadout, theme_.ink, kRight);
+        y += 34;
+    }
+    y = fieldGrid(batteryFields(b, live), y + 8) + 18;
+    if (b.health() > 0)
+        paint_.paragraph("Health is what the battery holds when full, compared with what it was made to hold. "
+                         "It falls with every charge cycle and with heat.",
+                         kX, y, 560, kBody, theme_.muted);
 }
 
 void Window::drawBench() {
