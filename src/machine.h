@@ -10,7 +10,7 @@
 #include "smbios.h"
 #include "topology.h"
 
-#define CHIPU_VERSION "0.1.0"
+#define CHIPU_VERSION "0.1.1"
 
 struct Machine {
     CpuIdentity cpu;
