@@ -1,0 +1,25 @@
+name: build
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: mingw32-make
+      - name: Test
+        run: mingw32-make test
+      - name: Print a report of the build machine
+        run: |
+          Start-Process -Wait .\chipu.exe -ArgumentList '--report', 'report.txt'
+          Get-Content report.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chipu
+          path: chipu.exe
