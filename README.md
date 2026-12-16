@@ -8,6 +8,12 @@ memory and graphics. *Chipu* is Swahili for chip.
 It does the everyday part of what CPU-Z does, without a kernel driver and without administrator
 rights. The whole program is one `.exe` of about 770 KB with nothing to install.
 
+## Download
+
+Get `chipu.exe` from the [latest release](https://github.com/billybuilds-tech/chipu/releases/latest) and
+run it. It is for 64-bit Windows 10 and 11, though I have only tried it on Windows 11. The file is not
+signed, so SmartScreen may warn you the first time. You can also [build it yourself](#building).
+
 ## What it shows
 
 | Page | Content |
